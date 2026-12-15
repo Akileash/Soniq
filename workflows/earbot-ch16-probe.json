@@ -1,0 +1,77 @@
+{
+  "name": "EarBot ch16 probe",
+  "slug": "earbot/workflows/model-call-2",
+  "is_active": false,
+  "execution_target": "simulation",
+  "simulation_backend": "mujoco",
+  "run_on_edge": false,
+  "params": [],
+  "description": "EarBot ch16 probe. Triggered by each audio chunk from microphone sensor SPH1668LM4H_ch16 on the UMA-16 mic array twin (earbot/twins/mic-array). Wire that chunk's audio into a recorder on the same twin so it records channel ch16 (not the default ch01) for 20 seconds while the speaker plays its looping WAV. No robot motion.",
+  "nodes": [
+    {
+      "id": "trigger_0",
+      "name": "Run the workflow for every audio chunk from a twin.",
+      "node_type": "trigger",
+      "trigger_type": "audio_track",
+      "parameters": {
+        "twin_uuid": "023e329c-bd69-4fb9-a8dd-6a852929a117",
+        "buffer_preset": "speech-to-text",
+        "audio_track_id": "SPH1668LM4H_ch16"
+      },
+      "input_mappings": {}
+    },
+    {
+      "id": "recorder_1",
+      "name": "Recorder 2",
+      "node_type": "recorder",
+      "trigger_type": null,
+      "parameters": {
+        "twin_uuid": "023e329c-bd69-4fb9-a8dd-6a852929a117",
+        "timer_seconds": 20,
+        "recording_mode": "auto_start",
+        "safe_guard_seconds": 60,
+        "silence_timeout_seconds": 5
+      },
+      "input_mappings": {
+        "audio": {
+          "mode": "reference",
+          "source_output": "audio",
+          "source_node_uuid": "trigger_0"
+        },
+        "twin_uuid": {
+          "mode": "value",
+          "value": "023e329c-bd69-4fb9-a8dd-6a852929a117",
+          "origin": "parameter"
+        },
+        "timer_seconds": {
+          "mode": "value",
+          "value": 20,
+          "origin": "parameter"
+        },
+        "recording_mode": {
+          "mode": "value",
+          "value": "auto_start",
+          "origin": "parameter"
+        },
+        "safe_guard_seconds": {
+          "mode": "value",
+          "value": 60,
+          "origin": "parameter"
+        },
+        "silence_timeout_seconds": {
+          "mode": "value",
+          "value": 5,
+          "origin": "parameter"
+        }
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from": "trigger_0",
+      "from_port": "main",
+      "to": "recorder_1",
+      "to_port": "main"
+    }
+  ]
+}

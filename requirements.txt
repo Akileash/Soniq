@@ -1,0 +1,2 @@
+numpy>=1.24
+# tests use the standard library: python -m unittest discover -s tests

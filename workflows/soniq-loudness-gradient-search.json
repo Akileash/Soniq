@@ -1,0 +1,215 @@
+{
+  "name": "Soniq Loudness Gradient Search",
+  "slug": "earbot/workflows/soniq-loudness-gradient-search",
+  "is_active": false,
+  "execution_target": "simulation",
+  "simulation_backend": "mujoco",
+  "run_on_edge": false,
+  "params": [
+    {
+      "name": "path",
+      "type": "array",
+      "required": true,
+      "description": "List of {x, y, z} world points (metres) for the rover to drive through, computed on the box by nav/loudness_gradient.py from SYNTHETIC 16-mic audio. Example: nav/soniq_path_srp.json"
+    }
+  ],
+  "description": "Soniq loudness-gradient search (Simulation Track), INACTIVE draft, rewired Dec 8 evening.\nThe search itself (synthetic 16-mic audio, SRP-PHAT or positional loudness-gradient bearing, crate detour) is computed on the box by /workspace/earbot-notes/nav/loudness_gradient.py, which exports the rover path as nav/soniq_path_srp.json or nav/soniq_path_loudness.json. ALL AUDIO IS SYNTHETIC.\nThis workflow only drives that path: manual trigger (run param 'path' = list of {x,y,z}) -> loop over path -> for each point: move_waypoint 'soniq-search-target' to the point -> twin_control drives the rover (earbot/twins/rover) there; after the loop: send_alert 'Soniq arrived at loudness peak'.\nRemoved Dec 8: the edge-only Code node, both get_pose nodes, the conditional and the self run_workflow loop (they could not run in the cloud sim and were wired in a straight line).\nNot yet run in the sim.",
+  "nodes": [
+    {
+      "id": "trigger_0",
+      "name": "Start the workflow manually from editor controls.",
+      "node_type": "trigger",
+      "trigger_type": "manual",
+      "parameters": {},
+      "input_mappings": {}
+    },
+    {
+      "id": "move_waypoint_1",
+      "name": "Move soniq-search-target to current path point",
+      "node_type": "move_waypoint",
+      "trigger_type": null,
+      "parameters": {
+        "waypoint_id": "soniq-search-target"
+      },
+      "input_mappings": {
+        "position": {
+          "mode": "expression",
+          "expression": "{loop_3.item}"
+        },
+        "waypoint_id": {
+          "mode": "value",
+          "value": "soniq-search-target",
+          "origin": "parameter"
+        }
+      }
+    },
+    {
+      "id": "twin_control_2",
+      "name": "Drive rover to soniq-search-target",
+      "node_type": "twin_control",
+      "trigger_type": null,
+      "parameters": {
+        "twin_uuid": "a2cbc12d-803b-49c9-ac26-e8f75d1a46ee",
+        "waypoint_id": "soniq-search-target",
+        "destination_type": "waypoints"
+      },
+      "input_mappings": {
+        "twin_uuid": {
+          "mode": "value",
+          "value": "a2cbc12d-803b-49c9-ac26-e8f75d1a46ee",
+          "origin": "parameter"
+        },
+        "waypoint_id": {
+          "mode": "reference",
+          "source_output": "waypoint_id",
+          "source_node_uuid": "move_waypoint_1"
+        },
+        "destination_type": {
+          "mode": "value",
+          "value": "waypoints",
+          "origin": "parameter"
+        }
+      }
+    },
+    {
+      "id": "loop_3",
+      "name": "Loop over box-side path (synthetic, computed on the box)",
+      "node_type": "loop",
+      "trigger_type": null,
+      "parameters": {},
+      "input_mappings": {
+        "array_data": {
+          "mode": "expression",
+          "expression": "{params.path}"
+        }
+      }
+    },
+    {
+      "id": "data_source_4",
+      "name": "Grab rover front_camera frame on arrival",
+      "node_type": "data_source",
+      "trigger_type": null,
+      "parameters": {
+        "data_type": "twin_image",
+        "sensor_uuid": "a2cbc12d-803b-49c9-ac26-e8f75d1a46ee"
+      },
+      "input_mappings": {
+        "data_type": {
+          "mode": "value",
+          "value": "twin_image",
+          "origin": "parameter"
+        },
+        "sensor_uuid": {
+          "mode": "value",
+          "value": "a2cbc12d-803b-49c9-ac26-e8f75d1a46ee",
+          "origin": "parameter"
+        }
+      }
+    },
+    {
+      "id": "call_model_5",
+      "name": "VLM: describe what Soniq sees on arrival",
+      "node_type": "call_model",
+      "trigger_type": null,
+      "parameters": {},
+      "input_mappings": {
+        "prompt": {
+          "mode": "value",
+          "value": "You are the camera on a small sound-seeking rover that just stopped. In one or two short sentences, describe what is directly in front of you, say whether a speaker is visible, and estimate how close it is."
+        },
+        "image_bytes": {
+          "mode": "reference",
+          "source_output": "image_bytes",
+          "source_node_uuid": "data_source_4"
+        }
+      },
+      "model": "openai/models/gpt-54-nano"
+    },
+    {
+      "id": "send_alert_6",
+      "name": "Alert: Soniq arrived (with VLM description)",
+      "node_type": "send_alert",
+      "trigger_type": null,
+      "parameters": {
+        "name": "Soniq arrived at loudness peak",
+        "category": "technical",
+        "metadata": {
+          "mode": "simulation",
+          "label": "synthetic bearing, real sim camera",
+          "rover_twin_uuid": "a2cbc12d-803b-49c9-ac26-e8f75d1a46ee",
+          "speaker_twin_uuid": "cca62295-d29b-4c59-879e-ab6e1f27b949"
+        },
+        "severity": "info"
+      },
+      "input_mappings": {
+        "name": {
+          "mode": "value",
+          "value": "Soniq arrived at loudness peak",
+          "origin": "parameter"
+        },
+        "category": {
+          "mode": "value",
+          "value": "technical",
+          "origin": "parameter"
+        },
+        "metadata": {
+          "mode": "value",
+          "value": {
+            "mode": "simulation",
+            "label": "synthetic bearing, real sim camera",
+            "rover_twin_uuid": "a2cbc12d-803b-49c9-ac26-e8f75d1a46ee",
+            "speaker_twin_uuid": "cca62295-d29b-4c59-879e-ab6e1f27b949"
+          },
+          "origin": "parameter"
+        },
+        "severity": {
+          "mode": "value",
+          "value": "info",
+          "origin": "parameter"
+        },
+        "description": {
+          "mode": "expression",
+          "expression": "Soniq reached the end of its path. Camera says: {call_model_5.result}"
+        }
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from": "move_waypoint_1",
+      "from_port": "main",
+      "to": "twin_control_2",
+      "to_port": "main"
+    },
+    {
+      "from": "trigger_0",
+      "from_port": "main",
+      "to": "loop_3",
+      "to_port": "main"
+    },
+    {
+      "from": "loop_3",
+      "from_port": "item",
+      "to": "move_waypoint_1",
+      "to_port": "main"
+    },
+    {
+      "from": "data_source_4",
+      "from_port": "main",
+      "to": "call_model_5",
+      "to_port": "main"
+    },
+    {
+      "from": "call_model_5",
+      "from_port": "main",
+      "to": "send_alert_6",
+      "to_port": "main"
+    },
+    {
+      "from": "loop_3",
+      "from_port": "done",
+      "to": "data_source_4",
+      "to_port": "main"
+    }
+  ]
+}

@@ -1,0 +1,74 @@
+{
+  "name": "EarBot audio probe",
+  "slug": "earbot/workflows/model-call",
+  "is_active": true,
+  "execution_target": "simulation",
+  "simulation_backend": "mujoco",
+  "run_on_edge": false,
+  "params": [],
+  "description": "EarBot audio probe. Manual trigger, then record 20 seconds of audio from the UMA-16 mic array twin (earbot/twins/mic-array), all 16 channels, while the speaker twin plays its uploaded WAV. No robot motion.",
+  "nodes": [
+    {
+      "id": "trigger_0",
+      "name": "Start the workflow manually from editor controls.",
+      "node_type": "trigger",
+      "trigger_type": "manual",
+      "parameters": {},
+      "input_mappings": {}
+    },
+    {
+      "id": "recorder_1",
+      "name": "Recorder 2",
+      "node_type": "recorder",
+      "trigger_type": null,
+      "parameters": {
+        "twin_uuid": "023e329c-bd69-4fb9-a8dd-6a852929a117",
+        "timer_seconds": 20,
+        "recording_mode": "on_off",
+        "recording_trigger": true,
+        "safe_guard_seconds": 60,
+        "silence_timeout_seconds": 30
+      },
+      "input_mappings": {
+        "twin_uuid": {
+          "mode": "value",
+          "value": "023e329c-bd69-4fb9-a8dd-6a852929a117",
+          "origin": "parameter"
+        },
+        "timer_seconds": {
+          "mode": "value",
+          "value": 20,
+          "origin": "parameter"
+        },
+        "recording_mode": {
+          "mode": "value",
+          "value": "on_off",
+          "origin": "parameter"
+        },
+        "recording_trigger": {
+          "mode": "value",
+          "value": true,
+          "origin": "parameter"
+        },
+        "safe_guard_seconds": {
+          "mode": "value",
+          "value": 60,
+          "origin": "parameter"
+        },
+        "silence_timeout_seconds": {
+          "mode": "value",
+          "value": 30,
+          "origin": "parameter"
+        }
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from": "trigger_0",
+      "from_port": "main",
+      "to": "recorder_1",
+      "to_port": "main"
+    }
+  ]
+}
