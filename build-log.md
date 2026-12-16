@@ -60,3 +60,10 @@ Goal: a robot that hears a sound (smoke alarm chirp, clap, dripping tap), works 
 - The arrival description kept failing on the Gemini models, so I tried other ones. GPT-5 Mini is deprecated (404), but GPT-5.4 Nano worked: after driving the path it said a speaker is visible in the center, about 1-2 m ahead. Full chain now runs: drive, grab frame, describe, alert.
 - Put everything into a clean repo on the box (/workspace/earbot-repo) with a config file, exported workflows, a README that says plainly what is synthetic, and 5 offline tests that pass.
 - Cost about 0.05 credits.
+
+## Dec 15, 2026: floating rover fixed, arrival description broken again
+- The rover was floating while the workflow drove it. Cyberwave's drive holds the body at z 0.06, and the resting floor height is about -0.057 m, so it hovered about 12 cm and rocked. Driving a copy of the path at floor height changed nothing, so the scene and the path were not the cause.
+- Fix: changed the body offset (`base_footprint_joint` z) from 0.023 to -0.017 m. One MuJoCo run checked it: on the floor (z 0.058-0.063), within 2 degrees of level, smooth crate detour, stops about 0.42 m from the speaker. Side effect: the rover's saved start z snapped back to about 0.06. x, y and heading stayed the same.
+- The checked path has 9 points at z 0.06, last point (1.713, -0.087). `config/soniq.json` still says `path_z_m` 0.02.
+- Still broken: the arrival camera description. Every run since Dec 15 fails at the VLM node in about 0.1 s with "Model 'GPT-5.4 Nano' failed, retry", and Claude Haiku 5.5 fails too. The camera frame is captured and is a valid JPEG, same format as Dec 12. Last success was Dec 12 at 05:31 UTC. GPT-5.4 Nano works in the model Playground, so the fault is between the workflow node and the model call.
+- Drafted, still needs polish: demo shot list (about 90 s) and the submission write-up. The arrival description in the write-up stays a placeholder until the camera description works.

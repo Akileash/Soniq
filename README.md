@@ -46,7 +46,7 @@ python -m unittest discover -s tests -v   # offline tests
 5. Check the alert "Soniq arrived at loudness peak" for the VLM description.
 6. Stop the simulation and set the workflow back to inactive (it must be inactive before it can be edited).
 
-## Verified results (Dec 9 and Dec 11, 2026)
+## Verified results (Dec 9, Dec 11 and Dec 15, 2026)
 
 - SRP-PHAT self-test on synthetic audio: 0.0 deg error at 6 bearings.
 - Box-side search (synthetic): 9 moves, ends about 0.06 m from the speaker, around the crate.
@@ -57,13 +57,18 @@ python -m unittest discover -s tests -v   # offline tests
 
 The picture above was captured with the connector's frame capture just after that run. It is mostly filled by a large gray object close to the camera.
 
+Dec 15: the floating rover was fixed. Cyberwave's drive holds the body at z 0.06 while driving, so the body offset (`base_footprint_joint` z) was changed from 0.023 to -0.017 m. One MuJoCo run checked it: the rover stayed on the floor (z 0.058-0.063), within 2 degrees of level, went around the crate smoothly, and stopped about 0.42 m from the speaker. A side effect is that the rover's saved start z snapped back to about 0.06. Its x, y and heading did not change.
+
+The path used for that check has 9 points at z 0.06, and the last point is (1.713, -0.087). The path files in this repo still have z 0.02.
+
 ## Known limitations
 
 - No 16-channel audio from the cloud simulator, so direction finding is synthetic (see above).
 - The search is a precomputed path, not a live closed loop inside the simulator: Cyberwave does not run user code in cloud workflows, and there is no cloud node that turns audio into a loudness or bearing value.
 - Cyberwave logged "pose unknown, following the goal directly", so its own obstacle avoidance was off. The crate detour comes from the box path.
-- The rover's saved pose is pitched about 19 degrees, so targets are given in the world frame.
-- Model choice matters for the VLM node: Gemini 2.5 Flash and Gemini 3.6 Flash failed with "Model failed, retry", and GPT-5 Mini returned a 404 because the model is deprecated. GPT-5.4 Nano works.
+- Model choice matters for the VLM node: Gemini 2.5 Flash and Gemini 3.6 Flash failed with "Model failed, retry", and GPT-5 Mini returned a 404 because the model is deprecated. GPT-5.4 Nano worked on Dec 11.
+- Since Dec 15, the arrival camera description fails at the VLM node in about 0.1 s with "Model 'GPT-5.4 Nano' failed, retry". Claude Haiku 5.5 failed the same way. The camera frame is still captured, as a valid JPEG in the same format as Dec 12. The last success was Dec 12 at 05:31 UTC, and that call took 1.9 s. GPT-5.4 Nano still works in the model page Playground for text and for an uploaded image, so the fault is between the workflow node and the model call.
+- `config/soniq.json` has `path_z_m` 0.02, and the path files here use z 0.02. The path verified on Dec 15 uses z 0.06.
 - Failures: if the sound is lost or a move stalls, the workflow has no recovery branch yet. A stalled step was seen once in four runs on Dec 9.
 
 ## Layout
