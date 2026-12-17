@@ -1,5 +1,5 @@
 {
-  "_comment": "Soniq settings. Scene geometry is from the Cyberwave 'EarBot Lab' scene (world frame, metres).",
+  "_comment": "Soniq settings. Scene geometry is from the Cyberwave 'EarBot Lab' scene (a small apartment since Dec 16, 2026), world frame, metres.",
   "audio": {
     "sample_rate_hz": 48000,
     "speed_of_sound_m_s": 343,
@@ -14,20 +14,38 @@
       -2,
       0
     ],
-    "crate_center_xy": [
+    "ottoman_center_xy": [
       0.3,
       0.4
     ],
-    "crate_half_size_xy": [
+    "ottoman_half_size_xy": [
       0.285,
       0.246
     ],
     "rover_radius_m": 0.25,
-    "path_z_m": 0.02
+    "_path_z_comment": "Cyberwave's drive holds the rover base at z 0.06 while driving, whatever z the path asks for (checked Dec 16, run bd75c159). Use 0.06 so the path matches what the sim does.",
+    "path_z_m": 0.06,
+    "room_xy": [
+      [-4.94, -2.94],
+      [4.94, 2.94]
+    ],
+    "_obstacles_comment": "Footprints from the scene layout (Dec 16). 'solid' keeps rover_radius_m clear. 'floor_marker' (the puddle, no collision in the sim) keeps floor_marker_clearance_m clear.",
+    "floor_marker_clearance_m": 0.15,
+    "obstacles": [
+      {"name": "Ottoman", "shape": "box", "center_xy": [0.3, 0.4], "size_xy": [0.5, 0.4], "yaw_deg": 11.459, "kind": "solid"},
+      {"name": "Soniq Charging Dock", "shape": "box", "center_xy": [-2.55, 0.0], "size_xy": [0.12, 0.36], "yaw_deg": 0, "kind": "solid"},
+      {"name": "Kitchen Island (countertop footprint)", "shape": "box", "center_xy": [2.65, 0.0], "size_xy": [0.68, 2.1], "yaw_deg": 0, "kind": "solid", "sink_zone": true},
+      {"name": "Sink Cabinet Door (closed)", "shape": "box", "center_xy": [2.338, -0.2], "size_xy": [0.02, 0.38], "yaw_deg": 0, "kind": "solid", "sink_zone": true},
+      {"name": "Sink Cabinet Door (open)", "shape": "box", "center_xy": [2.179, 0.281], "size_xy": [0.02, 0.38], "yaw_deg": -55.004, "kind": "solid", "sink_zone": true},
+      {"name": "Leaking Drain Pipe", "shape": "circle", "center_xy": [2.32, 0.1], "radius_m": 0.025, "kind": "solid", "sink_zone": true},
+      {"name": "Water Puddle (leak)", "shape": "box", "center_xy": [2.15, 0.05], "size_xy": [0.5, 0.75], "yaw_deg": 0, "kind": "floor_marker", "sink_zone": true}
+    ]
   },
   "search": {
     "step_m": 0.5,
     "stop_dist_m": 0.4,
+    "_arrival_comment": "When the next step would cross the sink keep-out, the last step heads straight at the sound and stops arrival_standoff_m from it (Dec 15 verified end point 1.713, -0.087).",
+    "arrival_standoff_m": 0.3,
     "snr_db": 20,
     "max_iter": 30,
     "seed": 0,

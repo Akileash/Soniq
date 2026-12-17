@@ -1,0 +1,50 @@
+{
+ "_comment": "Path verified in the MuJoCo sim on Dec 15, 2026 (run b8bff285, 01:51 UTC Dec 16): run param 'path' exactly as sent. Rover stayed on the floor (base z 0.058-0.063), within 2 deg of level, and stopped at about (1.598, -0.116). Points come from SYNTHETIC 16-mic audio (box-side search).",
+ "path": [
+  {
+   "x": -1.5,
+   "y": 0,
+   "z": 0.06
+  },
+  {
+   "x": -1.0,
+   "y": 0,
+   "z": 0.06
+  },
+  {
+   "x": -0.5,
+   "y": 0,
+   "z": 0.06
+  },
+  {
+   "x": -0.043,
+   "y": -0.204,
+   "z": 0.06
+  },
+  {
+   "x": 0.413,
+   "y": -0.407,
+   "z": 0.06
+  },
+  {
+   "x": 0.5,
+   "y": -0.446,
+   "z": 0.06
+  },
+  {
+   "x": 0.978,
+   "y": -0.3,
+   "z": 0.06
+  },
+  {
+   "x": 1.459,
+   "y": -0.163,
+   "z": 0.06
+  },
+  {
+   "x": 1.713,
+   "y": -0.087,
+   "z": 0.06
+  }
+ ]
+}
