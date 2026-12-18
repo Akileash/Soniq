@@ -67,3 +67,8 @@ Goal: a robot that hears a sound (smoke alarm chirp, clap, dripping tap), works 
 - The checked path has 9 points at z 0.06, last point (1.713, -0.087). `config/soniq.json` still says `path_z_m` 0.02.
 - Still broken: the arrival camera description. Every run since Dec 15 fails at the VLM node in about 0.1 s with "Model 'GPT-5.4 Nano' failed, retry", and Claude Haiku 5.5 fails too. The camera frame is captured and is a valid JPEG, same format as Dec 12. Last success was Dec 12 at 05:31 UTC. GPT-5.4 Nano works in the model Playground, so the fault is between the workflow node and the model call.
 - Drafted, still needs polish: demo shot list (about 90 s) and the submission write-up. The arrival description in the write-up stays a placeholder until the camera description works.
+
+## Dec 17, 2026: repo caught up with the sim
+- The repo path was stale (z 0.02, ending inside the puddle and too close to the open sink door). Now `export_path.py srp` writes the same 9 points at z 0.06 that actually drove in MuJoCo on Dec 15, and a test checks it stays that way. z is 0.06 because Cyberwave's drive holds the rover there no matter what z you send.
+- The planner only knew about the ottoman. Added the kitchen island, sink doors, drain pipe and puddle, and the exporter now refuses any path that comes within 0.25 m of something solid (0.15 m for the puddle). 9 offline tests pass, 0 credits.
+- Correction to Dec 15: "fixed" was only true in the physics. The editor still draws the rover about 10 cm up, which is with Cyberwave now. Also made a synthetic drip sound (not on the speaker yet).

@@ -5,10 +5,13 @@ download recordings (see session-queue.md, session 3). Here we generate 16-chann
 real scene geometry instead and run the search on it on the box.
 
 Model (labelled assumptions, not Cyberwave behaviour):
-- speaker at (2, 0), rover start (-2, 0), Floor Crate (obstacle) centred (0.3, 0.4), 0.57 x 0.49 m
+- speaker at (2, 0), rover start (-2, 0), Ottoman (obstacle, called the Floor Crate before Dec 16)
+  centred (0.3, 0.4), 0.57 x 0.49 m bounding box
+- kitchen island, sink cabinet doors, drain pipe and puddle near the speaker: footprints in
+  config/soniq.json (scene.obstacles), checked by soniq/scene.py
 - sound level at each mic falls as 1/r with distance (free-field spreading), plus sensor noise
 - delay = r / 343 m/s
-Rover = point with radius 0.25 m for crate clearance.
+Rover = point with radius 0.25 m for clearance.
 
 Usage: python loudness_gradient.py
 """
@@ -16,14 +19,16 @@ import sys, os
 import numpy as np
 from soniq.config import load_config
 from soniq.srp_phat import grid_positions, srp_phat
+from soniq import scene
 
 _CFG = load_config()
 FS = _CFG["audio"]["sample_rate_hz"]
 C = _CFG["audio"]["speed_of_sound_m_s"]
 SPEAKER = np.array(_CFG["scene"]["speaker_xy"], dtype=float)
 START = np.array(_CFG["scene"]["rover_start_xy"], dtype=float)
-CRATE_C = np.array(_CFG["scene"]["crate_center_xy"], dtype=float)
-CRATE_HALF = np.array(_CFG["scene"]["crate_half_size_xy"], dtype=float)
+OTTOMAN_C = np.array(_CFG["scene"]["ottoman_center_xy"], dtype=float)
+OTTOMAN_HALF = np.array(_CFG["scene"]["ottoman_half_size_xy"], dtype=float)
+CRATE_C, CRATE_HALF = OTTOMAN_C, OTTOMAN_HALF  # old names, kept for older scripts
 ROVER_R = _CFG["scene"]["rover_radius_m"]
 SEARCH = _CFG["search"]
 
@@ -69,8 +74,10 @@ def true_bearing(rover_xy, heading):
     d = SPEAKER - rover_xy
     return (np.degrees(np.arctan2(d[1], d[0]) - heading) + 180) % 360 - 180
 
-def in_crate(p, margin=ROVER_R):
-    return np.all(np.abs(p - CRATE_C) < CRATE_HALF + margin)
+def in_ottoman(p, margin=ROVER_R):
+    return np.all(np.abs(p - OTTOMAN_C) < OTTOMAN_HALF + margin)
+
+in_crate = in_ottoman  # old name
 
 def sample_gradient(p, probe=0.3, snr_db=20, seed=0):
     """Loudness-gradient estimate without heading changes: sample loudness at p and at
@@ -110,24 +117,28 @@ if __name__ == "__main__":
               f"loudness samples {np.round(L - L[0], 2)} dB re centre")
 
 # ---------------- navigation (item 4) ----------------
-def seg_hits_box(a, b, c=CRATE_C, half=CRATE_HALF + ROVER_R + 0.05, n=60):
+def seg_hits_box(a, b, c=OTTOMAN_C, half=OTTOMAN_HALF + ROVER_R + 0.05, n=60):
     for t in np.linspace(0, 1, n):
         if np.all(np.abs(a + t * (b - a) - c) < half):
             return True
     return False
 
-def navigate(step=0.5, stop_dist=0.4, snr_db=20, max_iter=30, seed=0, use="srp"):
+def navigate(step=0.5, stop_dist=0.4, snr_db=20, max_iter=30, seed=0, use="srp",
+             standoff=SEARCH.get("arrival_standoff_m", 0.3)):
     """Box-side 2D loop on SYNTHETIC audio:
     measure (bearing + overall loudness) -> turn toward bearing -> drive a step
     -> re-measure -> stop at the loudness peak (or within stop_dist of the speaker).
     use='srp': bearing from SRP-PHAT (needs timing differences between mics).
     use='loudness': bearing from the positional loudness gradient (4 probe offsets of 0.3 m,
       sampled without moving, i.e. assumes the probes can be reached or are virtual).
-    Crate: known from the scene map. If the next step would clip the crate (+rover radius),
-    go to a via point south of the crate, then resume listening."""
+    Ottoman: known from the scene map. If the next step would clip it (+rover radius),
+    go to a via point south of it, then resume listening.
+    Sink keep-out (island, cabinet doors, drain pipe, puddle; footprints from the scene map):
+    if the next step would come too close, the last step heads straight at the sound and
+    stops `standoff` m short of it, so the rover parks in front of the open cabinet."""
     p = START.copy(); h = 0.0; path = [p.copy()]; log = []
     prev_L = None
-    via = np.array([CRATE_C[0] + 0.2, CRATE_C[1] - (CRATE_HALF[1] + ROVER_R + 0.35)])
+    via = np.array([OTTOMAN_C[0] + 0.2, OTTOMAN_C[1] - (OTTOMAN_HALF[1] + ROVER_R + 0.35)])
     on_detour = False
     for it in range(max_iter):
         x, fs = synth_at(p, h, snr_db, seed + it)
@@ -146,7 +157,7 @@ def navigate(step=0.5, stop_dist=0.4, snr_db=20, max_iter=30, seed=0, use="srp")
         prev_L = L
         if on_detour:
             if np.linalg.norm(via - p) < 0.05:
-                on_detour = False   # past the crate, listen again
+                on_detour = False   # past the ottoman, listen again
             else:
                 b = wrap(np.degrees(np.arctan2(*(via - p)[::-1])) - np.degrees(h))
         h = h + np.radians(b)
@@ -156,7 +167,15 @@ def navigate(step=0.5, stop_dist=0.4, snr_db=20, max_iter=30, seed=0, use="srp")
             on_detour = True
             h = np.radians(np.degrees(np.arctan2(*(via - p)[::-1])))
             nxt = p + min(step, np.linalg.norm(via - p)) * np.array([np.cos(h), np.sin(h)])
-            log.append(("crate in the way: detour via (%.2f, %.2f) south of the crate" % tuple(via),))
+            log.append(("ottoman in the way: detour via (%.2f, %.2f) south of the ottoman" % tuple(via),))
+        if not on_detour and not scene.segment_clear(p, nxt, scene.sink_zone()):
+            here = np.round(p, 3)  # the exported (mm) point the rover actually drives to
+            to_src = SPEAKER - here
+            final = SPEAKER - standoff * to_src / np.linalg.norm(to_src)
+            log.append(("sink keep-out ahead: last step heads at the sound, stops %.2f m short at (%.3f, %.3f)"
+                        % (standoff, final[0], final[1]),))
+            path.append(final)
+            break
         p = nxt; path.append(p.copy())
     return path, log
 
