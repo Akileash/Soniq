@@ -45,9 +45,9 @@ You need [Docker Desktop](https://www.docker.com/products/docker-desktop/). With
    - **On this computer:** http://localhost:8080
    - **On your phone:** join the same Wi-Fi and open `http://<your computer's address>:8080`. On Windows, `ipconfig` shows it as IPv4 Address. On a Mac it's in System Settings, Wi-Fi, Details. If Windows asks whether Docker may use the network, allow it on private networks.
    - **Full screen:** on iPhone, tap Share, then Add to Home Screen. On Android, use the browser menu's Add to Home screen.
-6. For the sim: open the scene in Cyberwave, start the simulation, switch the **Soniq look** workflow to Active, and turn on one speaker. Then tap **Check setup** at the bottom of the app (or run `docker compose run --rm soniq check`): each line says what's ready and how to fix what isn't.
-7. In the app, pick the same sound and tap **Listen**. The app shows Soniq learning the room, hearing the sound and following it. When it stops, a full-screen alert pops up with the sound's name, the camera picture and what the camera saw.
-8. For another take, tap **Back to start** and the rover drives back to its start spot. Restarting the simulation works too.
+6. For the sim: open the scene in Cyberwave, switch the **Soniq look** workflow to Active and start the simulation. The gear icon in the app opens the settings; **Check setup** there says what's ready and how to fix what isn't (or run `docker compose run --rm soniq check`).
+7. Play a sound: tap one under **What's playing** in the settings, or turn a speaker on in Cyberwave. With the app open, Soniq goes by itself as soon as a sound plays. When it stops, a full-screen alert pops up with the sound's name, the camera picture and what the camera saw.
+8. For another take, open the settings and tap **Reset**: it clears the screen and drives the rover back to its start spot. Restarting the simulation works too.
 9. When you're done, stop the simulation, set **Soniq look** back to Inactive, and press Ctrl+C in the terminal.
 
 Each run saves `runs/<time>-<sound>.json`, a `.svg` top-down map, and the camera picture as `.jpg`. The alert also appears in Cyberwave.

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -17,6 +17,7 @@ class FloorPlan:
     radius: float = 0.2
     start: tuple[float, float] = (0.0, 0.0)
     z: float = 0.06
+    refused: list = field(default_factory=list)  # spots the sim wouldn't drive to this run
 
     @classmethod
     def load(cls, path: str) -> "FloorPlan":
@@ -33,18 +34,32 @@ class FloorPlan:
         )
 
     def clearance(self, p) -> float:
-        """Distance from point p to the nearest obstacle or outer wall, minus nothing (raw metres)."""
+        """Distance from point p to the nearest obstacle or outer wall (raw metres). Corners count like
+        Cyberwave's planner counts them: a box grown by the margin on every side."""
         x, y = p
         bx0, by0, bx1, by1 = self.bounds
         d = min(x - bx0, bx1 - x, y - by0, by1 - y)
         for (x0, y0, x1, y1) in self.obstacles.values():
             dx = max(x0 - x, 0.0, x - x1)
             dy = max(y0 - y, 0.0, y - y1)
-            d = min(d, float(np.hypot(dx, dy)) if (dx or dy) else -min(x - x0, x1 - x, y - y0, y1 - y))
+            d = min(d, float(max(dx, dy)) if (dx or dy) else -min(x - x0, x1 - x, y - y0, y1 - y))
         return d
 
     def free(self, p, margin: float = 0.0) -> bool:
+        if any(np.hypot(p[0] - x, p[1] - y) < r for x, y, r in self.refused):
+            return False
         return self.clearance(p) >= self.radius + margin
+
+    def avoid(self, p, here) -> None:
+        """The sim refused to drive to p: plan around that spot for the rest of the run. Whatever is in the way
+        is likely bigger than a point, so keep up to 40 cm off it, but never box in the rover at `here`."""
+        gap = float(np.hypot(p[0] - here[0], p[1] - here[1]))
+        self.refused.append((float(p[0]), float(p[1]), min(0.4, 0.7 * gap)))
+        self._grid_cache = None
+
+    def forget_refused(self) -> None:
+        self.refused.clear()
+        self._grid_cache = None
 
     def segment_free(self, a, b, step: float = 0.03, margin: float = 0.0) -> bool:
         a, b = np.asarray(a, float), np.asarray(b, float)

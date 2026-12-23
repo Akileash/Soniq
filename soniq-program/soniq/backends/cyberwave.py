@@ -22,14 +22,17 @@ from ..audio import SAMPLE_RATE
 from ..scene import FloorPlan
 
 
+STOPS_SHORT_M = 0.11  # measured on the sim, Dec 23 2026: every drive ended 0.11 to 0.12 m before its goal
+
+
 class CyberwaveRobot:
     def __init__(self, plan: FloorPlan, *, rover: str, mic: str, environment: str,
                  ears: str = "scene", scene_path: Optional[str] = None, sound: Optional[str] = None,
                  look_workflow: Optional[str] = None, mic_sensor: Optional[str] = None,
-                 nav_timeout_s: float = 30.0, log=print):
+                 nav_timeout_s: float = 30.0, settle_s: float = 0.15, log=print):
         from cyberwave import Cyberwave  # imported here so offline use needs no SDK
 
-        self.plan, self.log, self.nav_timeout_s = plan, log, nav_timeout_s
+        self.plan, self.log, self.nav_timeout_s, self.settle_s = plan, log, nav_timeout_s, settle_s
         self.cw = Cyberwave(mode="simulation")  # the SDK defaults to the real robot; this doesn't start a sim
         self.environment = environment
         self.rover = self.cw.twin(twin_id=rover, environment_id=environment)
@@ -43,7 +46,8 @@ class CyberwaveRobot:
         live = self._read_position(timeout=8.0)
         if live is None:
             raise RuntimeError("No live position from the rover. Start the simulation in Cyberwave, "
-                               "wait until it's running, then tap Listen again.")
+                               "Soniq goes by itself once it's running.")
+        self.heading = self._read_heading() or 0.0
         self._pos = live  # start from wherever the rover is now, not where the scene file says
         if ears == "scene":
             from .offline import OfflineHome
@@ -108,6 +112,12 @@ class CyberwaveRobot:
         acknowledgment: Soniq carries on from wherever the rover really is."""
         x, y = float(target[0]), float(target[1])
         before = np.asarray(self._pos, float)
+        gap = np.array([x, y]) - before
+        dist = float(np.linalg.norm(gap))
+        if dist > 0.02:  # the sim calls it done about 12 cm early, so aim that much further when it's clear
+            aim = np.array([x, y]) + gap / dist * STOPS_SHORT_M
+            if self.plan.segment_free(before, aim, margin=-0.05) and self.plan.free(aim):
+                x, y = float(aim[0]), float(aim[1])
         status = None
         try:
             resp = self.rover.navigation.goto(position=[x, y, self.plan.z])
@@ -118,21 +128,47 @@ class CyberwaveRobot:
                     status = (done or {}).get("status") if isinstance(done, dict) else None
                 except TimeoutError:
                     status = "no acknowledgment"
-            else:
-                time.sleep(2.0)
+            else:  # no action id: Cyberwave refused the drive and says why in the answer
+                status = "refused: " + _why(resp)
         except Exception as e:  # keep going from wherever the rover is
             status = f"error: {e}"
         if status not in (None, "completed"):
             self.log(f"drive to ({x:.2f}, {y:.2f}): {status}")
         live = self._read_position()
+        if live is not None and status == "completed":
+            live = self._settle(live)
         if live is not None:
             self._pos = live
         elif status == "completed":
             self._pos = (x, y)  # the sim confirmed it arrived; use the target
         d = np.asarray(self._pos, float) - before
-        if np.linalg.norm(d) > 0.02:
+        facing = self._read_heading()
+        if facing is not None:
+            self.heading = facing
+        elif np.linalg.norm(d) > 0.02:
             self.heading = float(np.arctan2(d[1], d[0]))  # rover faces the way it drove
         return self._pos
+
+    def _settle(self, live, tries: int = 10):
+        """The sim can say "completed" a moment before the last pose arrives: wait until it stops changing."""
+        for _ in range(tries):
+            time.sleep(self.settle_s)
+            now = self._read_position()
+            if now is None or np.linalg.norm(np.asarray(now) - np.asarray(live)) < 0.01:
+                return now or live
+            live = now
+        return live
+
+    def _read_heading(self):
+        """Which way the rover really faces in the sim (radians), or None before it has said."""
+        try:
+            q = self.rover.pose.get(timeout=0.5).orientation_dict()
+            if q and q.get("w") is not None:
+                w, qx, qy, qz = (float(q.get(k) or 0.0) for k in ("w", "x", "y", "z"))
+                return float(np.arctan2(2 * (w * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz)))
+        except Exception:
+            pass
+        return None
 
     def _read_position(self, timeout: float = 2.0):
         """The rover's live position from the sim (pose stream). The twin's saved pose is the editor's
@@ -189,6 +225,19 @@ class CyberwaveRobot:
             metadata={"soniq": report.to_dict()},
             force=True,
         )
+
+
+def _why(resp) -> str:
+    """The reason in Cyberwave's answer to a refused drive, in one line."""
+    if isinstance(resp, dict):
+        for k in ("reason", "message", "detail", "error", "errors", "missing_requirements"):
+            v = resp.get(k)
+            if v:
+                return _why(v)
+        return str(resp)[:300]
+    if isinstance(resp, list):
+        return _why(resp[0]) if resp else "no reason given"
+    return str(resp)[:300]
 
 
 def _first_text(obj) -> Optional[str]:

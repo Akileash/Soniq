@@ -55,6 +55,7 @@ class Report:
     method: str = ""
     estimate: Optional[dict] = None  # where the heard directions cross (sound map)
     track: list[dict] = field(default_factory=list)
+    looked_from: Optional[tuple[float, float]] = None  # where the picture was taken
 
     @property
     def label(self) -> str:
@@ -117,7 +118,7 @@ class Brain:
         x = self.robot.listen_array(self.clip_s)
         heading = float(getattr(self.robot, "heading", 0.0) or 0.0)
         b = srp_phat(x, heading)
-        lv = level_db(x[0])
+        lv = level_db(x)  # all 16 mics together: one mic alone jumps around with echoes
         self.steps_heard += 1
         pos = self.robot.position()
         top = self._names(x[0])[:3]
@@ -129,6 +130,39 @@ class Brain:
                                       "bearing": round(b.deg, 1), "confidence": round(b.confidence, 2),
                                       "power": [round(float(v), 2) for v in b.power[::10]]})
         return lv, b
+
+    def _step_back(self, rep: Report, far: float = 0.9, run_up: float = 0.35) -> None:
+        """At the loudest spot the rover can be 30 cm from a wall and facing along it. Back off to about
+        `far` metres and drive the last bit toward the sound, so it ends up facing it."""
+        end = np.asarray(rep.end, float)
+        src = end
+        if rep.estimate and np.hypot(rep.estimate["x"] - end[0], rep.estimate["y"] - end[1]) < 1.0:
+            src = np.array([rep.estimate["x"], rep.estimate["y"]])
+        best, here = None, np.asarray(self.robot.position(), float)
+        for a in np.radians(range(0, 360, 15)):
+            view = src + far * np.array([np.cos(a), np.sin(a)])
+            if not self.plan.free(view) or self.plan.walls_crossed(view, src):
+                continue
+            for off in (0, 20, -20, 40, -40):  # the camera sees about 60 degrees to each side
+                b = a + np.radians(off)
+                begin = view + run_up * np.array([np.cos(b), np.sin(b)])
+                if not self.plan.segment_free(begin, view):
+                    continue
+                route = self.plan.plan(tuple(here), tuple(begin))
+                if not route:
+                    continue
+                pts = np.vstack([here, np.asarray(route, float)])
+                cost = float(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum()) + abs(off) / 40 - min(self.plan.clearance(view), 0.8)
+                if best is None or cost < best[0]:
+                    best = (cost, route[:-1] + [tuple(begin), tuple(view)])
+                break
+        if best is None:
+            return
+        for p in best[1]:
+            self.robot.go(p)
+        p = self.robot.position()
+        rep.looked_from = (round(float(p[0]), 3), round(float(p[1]), 3))
+        self.log(f"stepped back to ({p[0]:.2f}, {p[1]:.2f}) to get it in view")
 
     def run(self) -> Report:
         t0 = time.time()
@@ -169,10 +203,13 @@ class Brain:
         self.phase("following")
         if self.use_array:
             arr = {k: v for k, v in moves.items() if k in ("window", "patience")}
-            search = BearingSearch(self.plan, go=self.robot.go, listen=self.listen_level, hear=self.hear, **arr)
+            from .array import triangulate
+            search = BearingSearch(self.plan, go=self.robot.go, listen=self.listen_level, hear=self.hear,
+                                   where=lambda: triangulate(self.stops), **arr)
             self.log("hearing direction with the 16-mic array (SRP-PHAT)")
         else:
             search = LoudnessSearch(self.plan, go=self.robot.go, listen=self.listen_level, **moves)
+        self.plan.forget_refused()
         res: SearchResult = search.run(rep.start)
         rep.track = [{"x": round(s.position[0], 3), "y": round(s.position[1], 3),
                       "db": None if s.kind == "via" else round(s.level_db, 1), "kind": s.kind,
@@ -195,8 +232,9 @@ class Brain:
         # name it from the last clip plus the two loudest clips heard on the way (one clip can mislead)
         rep.heard = self._names(np.concatenate([final] + [c for _, c in self.loudest]))
         self.log("sounds like: " + ", ".join(f"{h['name']} {h['score']:.2f}" for h in rep.heard))
-        # 5. look
+        # 5. look, from far enough back that the camera sees what's there and not just the wall
         self.phase("looking", heard=rep.heard)
+        self._step_back(rep)
         picture, said = self.robot.look(LOOK_PROMPT)
         rep.camera = said
         self.log("camera: " + (said or "no description"))

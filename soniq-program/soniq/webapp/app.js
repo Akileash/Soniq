@@ -17,14 +17,12 @@
     saving: ["Writing the report", "Saving the picture and what it heard."],
     found: ["Found it", ""],
     quiet: ["Nothing heard", "Nothing got louder than the room this time."],
-    stopped: ["Stopped", "You stopped this run from the phone."],
+    stopped: ["Stopped", "Pick a sound in settings to go again."],
     error: ["Something went wrong", ""],
   };
   const SOUND_ICON = { slow_leak: "i-drop", burst_pipe: "i-drops", fire_alarm: "i-bell", crying_baby: "i-baby" };
 
-  let s = null, online = false, seenRun = undefined, pick = null;
-  const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } } };
-  pick = store.get("soniq.sound");
+  let s = null, online = false, seenRun = undefined, asked = null;
   let lastFrame = null, busyPost = false, notice = null;
 
   const fmtTime = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -57,36 +55,32 @@
     setText($("pilltx"), busy ? (s.phase === "listening" || s.phase === "learning" ? "Listening" : "Running")
       : s.phase === "found" ? "Found" : s.phase === "error" ? "Error" : s.phase === "stopped" ? "Stopped" : "Idle");
     const act = $("act");
-    act.hidden = false;
-    act.className = "act" + (busy ? " stop" : "");
-    const want = busy ? icon("i-stop") + "Stop" : icon("i-play") + "Listen";
-    if (act.dataset.v !== want) { act.innerHTML = want; act.dataset.v = want; }
+    act.hidden = !busy;
     act.setAttribute("aria-busy", busyPost ? "true" : "false");
+    $("seereport").hidden = !(s.phase === "found" && rep);
+    $("tag").hidden = !(busy || rep) || !/synthetic/.test(s.audio_source || (rep && rep.audio_source) || "");
 
-    // picker
-    const showPick = s.needs_sound && !busy;
-    $("pick").hidden = !showPick;
-    if (showPick) {
-      if (!pick || !s.sounds.some((x) => x.key === pick)) pick = s.sound || (s.sounds[0] && s.sounds[0].key);
-      const chips = $("chips");
-      if (chips.childElementCount !== s.sounds.length) {
-        chips.innerHTML = "";
-        for (const x of s.sounds) {
-          const b = document.createElement("button");
-          b.type = "button"; b.setAttribute("role", "radio"); b.dataset.key = x.key;
-          b.innerHTML = icon(SOUND_ICON[x.key] || "i-ear");
-          b.append(x.label);
-          b.title = x.kind;
-          b.onclick = () => { pick = x.key; store.set("soniq.sound", pick); render(); };
-          chips.append(b);
-        }
+    // what's playing (settings): a tap switches that speaker on and Soniq goes
+    const chips = $("chips");
+    if (chips.childElementCount !== s.sounds.length) {
+      chips.innerHTML = "";
+      for (const x of s.sounds) {
+        const b = document.createElement("button");
+        b.type = "button"; b.setAttribute("role", "radio"); b.dataset.key = x.key;
+        b.innerHTML = icon(SOUND_ICON[x.key] || "i-ear");
+        b.append(x.label);
+        b.title = x.kind;
+        b.onclick = () => go(x.key);
+        chips.append(b);
       }
-      for (const b of chips.children) b.setAttribute("aria-checked", String(b.dataset.key === pick));
-      const k = (s.sounds.find((x) => x.key === pick) || {}).kind || "";
-      setText($("picknote"), s.mode === "offline"
-        ? `Offline test home: Soniq hears a model of the room built from this recording (${k}). Room acoustics are synthetic.`
-        : `Turn the same speaker on in the sim. Soniq works out loudness from the rover's real position (synthetic hearing). Sound: ${k}.`);
     }
+    if (asked && (Date.now() > asked.until || (busy && s.sound === asked.key))) asked = null;
+    const on = asked ? asked.key : s.auto ? s.playing : busy ? s.sound : null;
+    for (const b of chips.children) b.setAttribute("aria-checked", String(b.dataset.key === on));
+    setText($("picknote"), s.mode === "offline"
+      ? "Tap a sound to play it in the offline test home. Room acoustics are synthetic."
+      : s.sim === "running" ? "Tap a sound to switch its speaker on in the sim. Soniq goes straight away."
+      : "Tap a sound to switch its speaker on. Soniq goes as soon as the simulation runs.");
 
     // view
     const view = $("view"), img = $("frame"), chip = $("chip");
@@ -139,8 +133,12 @@
     // status
     let [title, why] = PHASE[s.phase] || [s.phase, ""];
     if (s.phase === "idle") {
-      why = s.needs_sound ? "Pick what's playing, then tap Listen." : "Tap Listen and Soniq waits for any sound.";
-      if (latest) why += " Last run " + fmtDay(whenOf(latest)) + ".";
+      why = !s.auto ? "Pick a sound in settings and Soniq goes."
+        : s.sim === "loading" ? "The simulation is starting up."
+        : s.sim !== "running" ? "Start the simulation in Cyberwave. Soniq goes by itself."
+        : s.playing ? "Pick a sound in settings to go again."
+        : "Waiting for a sound. Turn a speaker on, or pick one in settings.";
+      if (asked) { title = "On it"; why = "Switching the speaker on."; }
     }
     if (s.phase === "listening" && s.background_db != null) why = `The room sits at ${s.background_db.toFixed(0)} dBFS. Waiting for anything clearly louder.`;
     if (s.phase === "heard" && s.heard_first && s.heard_first[0]) why = `First guess: ${s.heard_first[0].name}. Checking how steady it is before it moves.`;
@@ -178,7 +176,7 @@
     const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
     $("install").hidden = !!standalone;
     setText($("install"), ios ? "For full screen on iPhone: tap Share, then Add to Home Screen." : "For full screen: open the browser menu and choose Add to Home screen.");
-    $("homebtn").hidden = !(s.mode === "cyberwave" && !busy);
+    setText($("resetnote"), s.mode === "cyberwave" ? "Stops, clears the screen and drives back to the start" : "Stops and clears the screen");
     $("alerts").hidden = !("Notification" in window && window.isSecureContext && Notification.permission === "default");
 
     // a new finding pops up once
@@ -390,7 +388,7 @@
   }
   $("f-ok").onclick = () => { $("found").hidden = true; };
   $("found").addEventListener("click", (e) => { if (e.target.id === "found") $("found").hidden = true; });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("found").hidden = true; });
+  document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (!$("found").hidden) $("found").hidden = true; else if (!$("menu").hidden) openMenu(false); });
 
   async function notify(title, body) {
     if (!("Notification" in window) || Notification.permission !== "granted" || document.visibilityState === "visible" && document.hasFocus()) return;
@@ -412,28 +410,40 @@
       }
     } catch (e) { ul.innerHTML = "<li class='bad'><i>!</i><span>Can't reach Soniq.</span></li>"; }
   };
-  $("homebtn").onclick = async () => {
-    try { const j = await (await fetch("/api/home", { method: "POST" })).json(); notice = !j.ok ? { text: j.message, until: Date.now() + 6000 } : null; } catch (e) { online = false; }
-    poll(true);
-  };
   $("alerts").onclick = async () => { try { await Notification.requestPermission(); } finally { if (s) render(); } };
 
   // ---- actions ----------------------------------------------------------------------------------------------
-  $("act").onclick = async () => {
+  async function send(path, body) {
     if (!s || busyPost) return;
-    const busy = s.busy || ACTIVE.has(s.phase);
     busyPost = true; render();
     try {
-      const r = await fetch(busy ? "/api/stop" : "/api/listen", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(busy ? {} : { sound: s.needs_sound ? pick : null }),
-      });
+      const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
       const j = await r.json();
       notice = !j.ok && j.message ? { text: j.message, until: Date.now() + 6000 } : null;
     } catch (e) { online = false; }
     busyPost = false;
     poll(true);
+  }
+  const go = (key) => { asked = { key, until: Date.now() + 12000 }; $("found").hidden = true; openMenu(false); send("/api/pick", { sound: key }); };
+  $("act").onclick = () => send("/api/stop");
+  $("reset").onclick = () => {
+    asked = null; lastFrame = null; $("found").hidden = true;
+    openMenu(false); send("/api/reset");
   };
+  $("seereport").onclick = () => {
+    if (!s || !s.report) return;
+    const item = (s.history || []).find((h) => h.id === s.run_id);
+    showFound({ rep: s.report, id: s.run_id, picture: item ? item.picture : false, fresh: false, sound: s.sound, when: item ? whenOf(item) : Date.now() });
+  };
+
+  function openMenu(open) {
+    $("menu").hidden = !open;
+    $("gear").setAttribute("aria-expanded", String(open));
+    (open ? $("menux") : $("gear")).focus({ preventScroll: true });
+  }
+  $("gear").onclick = () => openMenu(true);
+  $("menux").onclick = () => openMenu(false);
+  $("menu").addEventListener("click", (e) => { if (e.target.id === "menu") openMenu(false); });
 
   // ---- polling ----------------------------------------------------------------------------------------------
   let timer = null;

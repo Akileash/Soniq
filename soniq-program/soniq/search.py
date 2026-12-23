@@ -104,7 +104,8 @@ class LoudnessSearch:
         # every leg must stay clear; if the last partial leg would graze something, stop at the last safe point
         safe, cur = [], np.asarray(here, float)
         for p in legs:
-            if not self.plan.segment_free(cur, p):
+            # the rover stops a few cm off its mark, so allow for that
+            if not self.plan.segment_free(cur, p, margin=-0.05):
                 break
             safe.append(p); cur = p
         if not safe or np.linalg.norm(safe[-1] - np.asarray(here)) < 0.05:
@@ -182,9 +183,12 @@ class BearingSearch(LoudnessSearch):
     """
 
     def __init__(self, plan, go, listen, hear, step_m: float = 0.9, min_step_m: float = 0.25,
-                 trust: float = 0.35, max_moves: int = 40, **kw):
+                 trust: float = 0.35, max_moves: int = 40, where=None, **kw):
         super().__init__(plan, go, listen, step_m=step_m, max_moves=max_moves, **kw)
         self.hear, self.min_step_m, self.trust = hear, min_step_m, trust
+        self.where = where or (lambda: None)  # where the heard directions cross so far, if they do
+        self.refusals, self.max_refusals = 0, 12
+        self._last_b = None
 
     def _route(self, here, heading, dist):
         """Like the loudness search, but never takes a long detour that would lead away from the sound
@@ -211,11 +215,23 @@ class BearingSearch(LoudnessSearch):
                     None if b is None else round(b.deg, 1), None if b is None else round(b.confidence, 3))
 
     def _move_and_listen(self, target, kind, res):  # used by _advance: hear direction as well as loudness
+        before = np.asarray([s for s in res.track][-1].position, float)
         pos = self.go(target)
+        if np.linalg.norm(np.asarray(target, float) - before) > 0.15 and np.linalg.norm(np.asarray(pos, float) - before) < 0.04:
+            self.plan.avoid(target, before)  # the rover didn't move: not a measurement, try another way
+            self.refusals += 1
+            return None, None
         lv, b = self.hear()
         res.track.append(self._step(pos, lv, kind, b))
         self._last_b = b
         return np.asarray(pos, float), lv
+
+    def _left(self, here):
+        """Metres to where the directions cross, once they agree well enough to say."""
+        e = self.where()
+        if not e or e["spread_m"] > 0.5 or e["used"] < 3:
+            return None
+        return float(np.hypot(e["x"] - here[0], e["y"] - here[1]))
 
     def _stop(self, target, kind, res):
         here, lv = self._move_and_listen(target, kind, res)
@@ -250,8 +266,10 @@ class BearingSearch(LoudnessSearch):
                 for ang in (0.0, np.pi / 2) if len(recent) < 3 else ():
                     tgt, _ = self._reachable(here, ang, self.probe_m)
                     if tgt is not None:
-                        here, lv, b = self._stop(tgt, "probe", res)
-                        moves += 1
+                        got = self._stop(tgt, "probe", res)
+                        if got[0] is not None:
+                            here, lv, b = got
+                            moves += 1
                 recent = [s for s in res.track if s.kind != "via"][-self.window:]
                 if len(recent) < 3:
                     res.stopped_because = "boxed in: no room to probe"
@@ -259,8 +277,16 @@ class BearingSearch(LoudnessSearch):
                 g = self._gradient([s.position for s in recent], [s.level_db for s in recent])
                 heading = float(np.arctan2(g[1], g[0]))
                 kind = "probe"
-            nxt = self._advance_b(here, heading, step, res, kind)
+            tried = self.refusals
+            left = self._left(here)
+            nxt = self._advance_b(here, heading, step if left is None else min(step, max(self.min_step_m, left)), res, kind)
             if nxt[0] is None:
+                if self.refusals >= self.max_refusals:
+                    res.stopped_because = "the rover couldn't drive any closer"
+                    break
+                if self.refusals > tried:
+                    last_dir = None  # still in the same place: don't read the next direction as a swing
+                    continue
                 if step > self.min_step_m:
                     step = max(self.min_step_m, step / 2)
                     continue
@@ -278,20 +304,22 @@ class BearingSearch(LoudnessSearch):
             else:
                 stall += 1
                 step = max(self.min_step_m, step * 0.6)
-                if stall >= self.patience:
+                left = self._left(here)
+                if stall >= (self.patience if left is None or left > 0.6 else min(2, self.patience)):
                     res.stopped_because = "it came round to the sound and stopped getting louder"
                     break
         else:
             res.stopped_because = "move limit reached"
         heard = [i for i, s in enumerate(res.track) if s.kind != "via"]
         best_i = max(heard, key=lambda i: res.track[i].level_db)
-        if best_i != len(res.track) - 1:
+        # go back only for a clearly louder spot; within 1.5 dB it's already there
+        if best_i != len(res.track) - 1 and res.track[best_i].level_db > res.track[-1].level_db + 1.5:
             target = res.track[best_i].position
             route = self.plan.plan(tuple(here), target) if not self.plan.segment_free(here, target) else []
             for p in route:
                 here = np.asarray(self.go(p), float)
                 res.track.append(Step((float(here[0]), float(here[1])), float("nan"), "via"))
-            if self.plan.segment_free(here, target):
+            if self.plan.segment_free(here, target, margin=-0.05):
                 here = np.asarray(self.go(target), float)
             lv, b = self.hear()
             res.track.append(self._step(here, lv, "return", b))

@@ -12,7 +12,7 @@
       -2.0,
       0.0
     ],
-    "radius": 0.2,
+    "radius": 0.32,
     "z": 0.06
   },
   "obstacles": {
@@ -177,7 +177,8 @@
       ],
       "file": "sounds/slow_leak.wav",
       "level_db": 0,
-      "kind": "recorded (CC0)"
+      "kind": "recorded (CC0)",
+      "speaker": "earbot/twins/speaker"
     },
     "burst_pipe": {
       "position": [
@@ -186,7 +187,8 @@
       ],
       "file": "sounds/burst_pipe.wav",
       "level_db": 6,
-      "kind": "recorded pouring water (CC0)"
+      "kind": "recorded pouring water (CC0)",
+      "speaker": "earbot/twins/speaker-burst-pipe"
     },
     "fire_alarm": {
       "position": [
@@ -195,7 +197,8 @@
       ],
       "file": "sounds/fire_alarm.wav",
       "level_db": 10,
-      "kind": "synthetic"
+      "kind": "synthetic",
+      "speaker": "earbot/twins/speaker-fire-alarm"
     },
     "crying_baby": {
       "position": [
@@ -204,7 +207,8 @@
       ],
       "file": "sounds/crying_baby.wav",
       "level_db": 4,
-      "kind": "recorded (CC0)"
+      "kind": "recorded (CC0)",
+      "speaker": "earbot/twins/speaker-crying-baby"
     }
   },
   "doorways": {

@@ -17,7 +17,11 @@ pytestmark = pytest.mark.skipif(not os.path.exists(MODEL), reason="YAMNet model 
 
 
 class FakeSim:
-    def __init__(self, start, drop_ack_every=0, alert_fails=False):
+    """Behaves like the real sim did on Dec 23 2026: it stops 12 cm short of every goal, and it refuses a goal
+    within 30 cm of anything (footprint only, whatever the height) with an answer that has no action id."""
+
+    def __init__(self, start, drop_ack_every=0, alert_fails=False, hidden=()):
+        self.plan, self.hidden, self.refusals = FloorPlan.load(SCENE), list(hidden), 0
         self.pos = np.asarray(start, float)
         self.drives, self.alerts, self.runs = 0, [], []
         self.drop_ack_every, self.alert_fails = drop_ack_every, alert_fails
@@ -28,15 +32,22 @@ def fake_sdk(sim: FakeSim):
         def get(self, timeout=3.0):
             if sim.mode != "simulation":  # like the real SDK: no sim data in live mode
                 return types.SimpleNamespace(translation_dict=lambda: None)
-            return types.SimpleNamespace(translation_dict=lambda: {"x": float(sim.pos[0]), "y": float(sim.pos[1]), "z": 0.06})
+            return types.SimpleNamespace(translation_dict=lambda: {"x": float(sim.pos[0]), "y": float(sim.pos[1]), "z": 0.06},
+                                         orientation_dict=lambda: None)
 
     class Nav:
         def goto(self, position=None, **kw):
-            sim.drives += 1
             assert sim.mode == "simulation", "drive sent to the real robot, not the sim"
-            # the rover stops a little short of the goal, like the sim does
             target = np.asarray(position[:2], float)
-            sim.pos = sim.pos + (target - sim.pos) * 0.95
+            for x0, y0, x1, y1 in list(sim.plan.obstacles.values()) + sim.hidden:
+                if x0 - 0.3 < target[0] < x1 + 0.3 and y0 - 0.3 < target[1] < y1 + 0.3:
+                    sim.refusals += 1
+                    return {"detail": "The target is within the safety margin of a known obstacle"}
+            sim.drives += 1
+            gap = target - sim.pos
+            dist = float(np.linalg.norm(gap))
+            if dist > 0.12:
+                sim.pos = sim.pos + gap * (dist - 0.12) / dist
             return {"action_id": f"a{sim.drives}"}
 
         def wait_for_completion(self, action_id, timeout=120.0, raise_on_failure=True):
@@ -80,7 +91,7 @@ def fake_sdk(sim: FakeSim):
     return types.SimpleNamespace(Cyberwave=Cyberwave)
 
 
-def run_once(monkeypatch, **simkw):
+def run_once(monkeypatch, sound="slow_leak", **simkw):
     from soniq.backends.cyberwave import CyberwaveRobot
     from soniq.brain import Brain
     from soniq.classify import SoundNamer
@@ -90,7 +101,7 @@ def run_once(monkeypatch, **simkw):
     monkeypatch.setitem(sys.modules, "cyberwave", fake_sdk(sim))
     robot = CyberwaveRobot(plan, rover="earbot/twins/rover-grounded", mic="earbot/twins/mic-array",
                            environment="earbot/envs/earbot-lab", ears="scene", scene_path=SCENE,
-                           sound="slow_leak", look_workflow="earbot/workflows/soniq-look", log=lambda m: None)
+                           sound=sound, settle_s=0, look_workflow="earbot/workflows/soniq-look", log=lambda m: None)
     rep = Brain(robot, plan, namer=SoundNamer(MODEL), log=lambda m: None).run()
     return sim, robot, rep
 
@@ -111,3 +122,26 @@ def test_keeps_going_without_acks_or_alerts(monkeypatch):
     assert np.linalg.norm(np.asarray(rep.end) - np.array([2.0, 0.0])) < 0.6
     assert not sim.alerts  # alert failed, but the run still finished with a report
     assert rep.heard
+
+
+# the ceiling lights that stopped the first real run: Cyberwave counts them as in the way at floor level
+LIGHTS = [(x - 0.6, y - 0.125, x + 0.6, y + 0.125) for x in (-3, 0, 3) for y in (-1, 1)]
+
+
+@pytest.mark.parametrize("sound,source", [("fire_alarm", (0.8, -2.88)), ("slow_leak", (2.0, 0.0))])
+def test_gets_there_when_the_sim_refuses_some_drives(monkeypatch, sound, source):
+    sim, robot, rep = run_once(monkeypatch, sound=sound, hidden=LIGHTS)
+    assert np.linalg.norm(np.asarray(rep.end) - np.asarray(source)) < 0.75, (rep.end, rep.stopped_because)
+    assert np.linalg.norm(np.asarray(robot.position()) - sim.pos) < 0.02  # it knows where it really is
+    assert rep.level_end_db > rep.level_start_db + 8
+
+
+def test_plan_keeps_the_sims_safety_gap(monkeypatch):
+    sim, robot, rep = run_once(monkeypatch, sound="fire_alarm")
+    assert sim.refusals == 0  # with the scene file right, no drive is refused
+    assert np.linalg.norm(np.asarray(rep.end) - np.array([0.8, -2.88])) < 0.6
+    # the picture is taken from further back, facing the alarm
+    gap = np.array([0.8, -2.88]) - sim.pos
+    assert 0.6 < np.linalg.norm(gap) < 1.4
+    off = np.degrees(np.arctan2(gap[1], gap[0]) - robot.heading)
+    assert abs((off + 180) % 360 - 180) < 50

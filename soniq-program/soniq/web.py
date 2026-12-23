@@ -95,6 +95,12 @@ def make_handler(hub: Hub):
             if path == "/api/listen":
                 ok, msg = hub.start(body.get("sound"))
                 return self._json({"ok": ok, "message": msg}, 200 if ok else 409)
+            if path == "/api/pick":
+                ok, msg = hub.pick(body.get("sound"))
+                return self._json({"ok": ok, "message": msg}, 200 if ok else 409)
+            if path == "/api/reset":
+                ok, msg = hub.reset()
+                return self._json({"ok": ok, "message": msg}, 200 if ok else 409)
             if path == "/api/home":
                 ok, msg = hub.go_home()
                 return self._json({"ok": ok, "message": msg}, 200 if ok else 409)

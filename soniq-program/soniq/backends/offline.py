@@ -56,7 +56,7 @@ class OfflineHome:
 
     def go(self, target):
         target = np.asarray(target, float)
-        if not self.plan.segment_free(self.pos, target):
+        if not self.plan.segment_free(self.pos, target, margin=-0.06):
             raise RuntimeError(f"offline home: move {self.pos} -> {target} hits something")
         step = target - self.pos
         if np.linalg.norm(step) > 1e-3:

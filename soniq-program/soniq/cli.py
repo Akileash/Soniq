@@ -139,7 +139,13 @@ def cmd_serve(a) -> int:
         try:
             from cyberwave import Cyberwave
 
-            cam = Cyberwave(mode="simulation").twin(twin_id=cfg["rover"], environment_id=cfg["environment"])
+            cw = Cyberwave(mode="simulation")
+            speakers = {k: v["speaker"] for k, v in sounds.items() if v.get("speaker")}
+            if scene_ears and os.environ.get("SONIQ_AUTO", "1") != "0":
+                from .watch import SimWatch
+
+                hub.watch_sim(SimWatch(cw, cfg["environment"], speakers, log=_say))
+            cam = cw.twin(twin_id=cfg["rover"], environment_id=cfg["environment"])
             watch_camera(hub, lambda: cam.get_frame("bytes", source="cloud"))
         except Exception as e:
             print(f"Live camera off: {e}")

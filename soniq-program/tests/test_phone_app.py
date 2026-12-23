@@ -59,7 +59,7 @@ def test_page_and_install_files(server):
     url, _ = server
     for path, kind in [("/", "text/html"), ("/app.js", "javascript"), ("/app.css", "text/css"),
                        ("/manifest.webmanifest", "manifest"), ("/sw.js", "javascript"),
-                       ("/icons/icon-512.png", "image/png"), ("/icons/apple-touch-icon.png", "image/png")]:
+                       ("/icons/icon-192.png", "image/png"), ("/icons/icon-512.png", "image/png"), ("/icons/apple-touch-icon.png", "image/png")]:
         code, ctype, _ = get(url + path)
         assert code == 200 and kind in ctype, path
     for bad in ["/../soniq/web.py", "/runs/../x.json", "/runs/notarun.txt"]:

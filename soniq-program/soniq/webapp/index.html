@@ -31,15 +31,20 @@
   <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
   <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.5a2 2 0 0 1-1 1.8l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.8v-.5a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></symbol>
 </svg>
 
+<div class="phone" id="phone">
+<span class="island" aria-hidden="true"></span>
 <div class="app" id="app">
   <header class="top">
     <div class="brand">
+      <img class="logo" src="/icons/icon-192.png" alt="" width="40" height="40">
       <h1>Soniq</h1>
-      <span class="pill" id="pill"><i></i><span id="pilltx">Connecting</span></span>
     </div>
-    <button class="act" id="act" type="button" hidden></button>
+    <span class="pill" id="pill"><i></i><span id="pilltx">Connecting</span></span>
+    <button class="gear" id="gear" type="button" aria-label="Settings" aria-haspopup="dialog" aria-expanded="false"><svg class="ic"><use href="#i-gear"/></svg></button>
   </header>
 
   <section class="view" id="view" aria-label="Rover view">
@@ -65,60 +70,72 @@
     </div>
   </section>
 
-  <section class="pick" id="pick" hidden>
-    <div class="sec">What's playing</div>
-    <div class="chips" id="chips" role="radiogroup" aria-label="Which test sound is playing"></div>
-    <p class="note" id="picknote"></p>
-  </section>
-
-  <section class="heard" aria-label="What Soniq heard">
-    <div class="sec">What Soniq heard</div>
-    <div class="metrics">
-      <div><small>Sound</small><b id="m-sound">–</b><em id="m-sound-sub">YAMNet</em></div>
-      <div><small>Louder</small><b class="num" id="m-gain">–</b><em id="m-gain-sub">since it first heard it</em></div>
-      <div><small>Moved</small><b class="num" id="m-moved">–</b><em id="m-moved-sub">0 moves</em></div>
-    </div>
-  </section>
-
   <section class="status" aria-live="polite">
-    <div class="row"><span class="sec">Status</span><span class="num when" id="when"></span></div>
     <h2 id="state">Connecting</h2>
     <p id="reason">Looking for Soniq on this network.</p>
   </section>
 
-  <section class="think" id="think" hidden aria-label="How Soniq is deciding">
-    <div class="row"><span class="sec">How Soniq is deciding</span><span class="note" id="thinkn"></span></div>
-    <ol class="steps" id="steps"></ol>
-    <p class="note" id="thinknote"></p>
+  <section class="heard" aria-label="What Soniq heard">
+    <div class="metrics">
+      <div><small>Sound</small><b id="m-sound">–</b><em id="m-sound-sub">YAMNet</em></div>
+      <div><small>Louder</small><b class="num" id="m-gain">–</b><em id="m-gain-sub">from start</em></div>
+      <div><small>Moved</small><b class="num" id="m-moved">–</b><em id="m-moved-sub">0 moves</em></div>
+    </div>
   </section>
+
+  <div class="bottom">
+    <button class="act stop wide" id="act" type="button" hidden><svg class="ic"><use href="#i-stop"/></svg>Stop</button>
+    <button class="act wide" id="seereport" type="button" hidden>See the report</button>
+    <p class="tag" id="tag" hidden>Simulated hearing</p>
+  </div>
+</div>
+
+<div class="sheet menu" id="menu" role="dialog" aria-modal="true" aria-label="Settings" hidden>
+  <div class="card">
+    <div class="menutop">
+      <img class="logo" src="/icons/icon-192.png" alt="" width="40" height="40">
+      <div><h3>Soniq</h3><span class="num when" id="when"></span></div>
+      <button class="gear" id="menux" type="button" aria-label="Close settings"><svg class="ic"><use href="#i-x"/></svg></button>
+    </div>
+
+    <section class="pick" id="pick">
+      <div class="sec">What's playing</div>
+      <div class="chips" id="chips" role="radiogroup" aria-label="Which sound is playing"></div>
+      <p class="note" id="picknote"></p>
+    </section>
+
+    <button class="resetbtn" id="reset" type="button"><svg class="ic"><use href="#i-reset"/></svg><span>Reset<small id="resetnote">Stops, clears the screen and drives back to the start</small></span></button>
 
   <section class="smap" id="smap" hidden aria-label="Sound map">
     <div class="row"><span class="sec">Sound map</span><span class="note" id="smapn"></span></div>
     <div class="mapbox" id="mapbox"></div>
     <p class="note">Built only from what Soniq heard: each dot is a stop (darker is louder), each green line the way the 16-mic array heard it. The ring is where those lines cross. It doesn't see walls; driving around furniture uses the scene layout.</p>
   </section>
-
+  <section class="think" id="think" hidden aria-label="How Soniq is deciding">
+    <div class="row"><span class="sec">How Soniq is deciding</span><span class="note" id="thinkn"></span></div>
+    <ol class="steps" id="steps"></ol>
+    <p class="note" id="thinknote"></p>
+  </section>
   <section class="says" id="says">
     <div class="row"><span class="sec">Camera says</span><span class="num when" id="saywhen"></span></div>
     <blockquote id="saytx">No picture yet.</blockquote>
     <p class="note" id="saynote"></p>
   </section>
-
   <section class="runs" aria-label="Recent runs">
     <div class="row"><span class="sec"><svg class="ic"><use href="#i-history"/></svg>Recent runs</span><span class="note" id="runcount"></span></div>
     <div class="list" id="list"></div>
   </section>
 
-  <footer class="foot">
-    <p id="source"></p>
-    <p id="install" hidden></p>
-    <div class="tools">
-      <button class="ghost" id="checkbtn" type="button">Check setup</button>
-      <button class="ghost" id="homebtn" type="button" hidden>Back to start</button>
-      <button class="ghost" id="alerts" type="button" hidden>Turn on alerts</button>
-    </div>
-    <ul class="checks" id="checks" hidden></ul>
-  </footer>
+    <footer class="foot">
+      <div class="tools">
+        <button class="ghost" id="checkbtn" type="button">Check setup</button>
+        <button class="ghost" id="alerts" type="button" hidden>Turn on alerts</button>
+      </div>
+      <ul class="checks" id="checks" hidden></ul>
+      <p id="source"></p>
+      <p id="install" hidden></p>
+    </footer>
+  </div>
 </div>
 
 <div class="sheet" id="found" role="dialog" aria-modal="true" aria-labelledby="f-title" hidden>
@@ -129,12 +146,13 @@
     <h3 id="f-title">Smoke detector</h3>
     <p class="also" id="f-also"></p>
     <figure id="f-fig" hidden><img id="f-img" alt="What the rover's camera saw when it stopped"></figure>
-    <div class="mapbox small" id="f-map" hidden></div>
     <blockquote id="f-say"></blockquote>
+    <div class="mapbox small" id="f-map" hidden></div>
     <dl class="facts" id="f-facts"></dl>
     <p class="note" id="f-note"></p>
     <button class="act wide" id="f-ok" type="button">Got it</button>
   </div>
+</div>
 </div>
 
 <script src="/app.js"></script>

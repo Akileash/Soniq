@@ -38,8 +38,12 @@ def level_db(clip: np.ndarray, frame: int = 800, percentile: float = 98.0) -> fl
 
     Uses the 98th percentile of 50 ms frame energies rather than the mean, so a sound
     that comes and goes (a drip, a cry, a beeping alarm) is measured by its loud parts.
+    A (mics, samples) array gives the power averaged over the mics. With a pure tone like a smoke alarm,
+    echoes can cancel at one mic, so a single mic jumps by 10 dB or more without the rover moving.
     """
     clip = np.asarray(clip, dtype=np.float32)
+    if clip.ndim == 2:
+        clip = np.sqrt((clip ** 2).mean(axis=0))
     if clip.size < frame:
         frame = max(1, clip.size)
     n = clip.size // frame

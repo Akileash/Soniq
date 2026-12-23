@@ -68,7 +68,7 @@ class Watched:
                 if self.pace:
                     time.sleep(0.45 * self.pace)
                 x = self.robot.listen_array(seconds)
-                self.hub.heard_level(level_db(x[0]))
+                self.hub.heard_level(level_db(x))
                 return x
             return listen_array
         if name in ("heading", "array_ok"):
@@ -101,6 +101,12 @@ class Hub:
         self.last_client = 0.0
         self.seq = 0
         self.s = self._fresh("idle")
+        # starting by itself (Cyberwave only): `watch` says if the sim runs and which speaker is on
+        self.watch = None
+        self.sim, self.playing = "off", None
+        self.handled: Optional[tuple] = None  # the (simulation, sound) it already went for
+        self.tries = 0
+        self.switching = threading.Lock()
 
     # -- state --------------------------------------------------------------------------------------------------
     def _fresh(self, phase: str) -> dict:
@@ -176,7 +182,8 @@ class Hub:
         s.update({"mode": self.mode, "place": self.place, "needs_sound": self.needs_sound,
                   "sounds": [{"key": k, "label": LABELS.get(k, k), "kind": v.get("kind", "")}
                              for k, v in self.sounds.items()],
-                  "busy": self.busy(), "history": self.history(12)})
+                  "busy": self.busy(), "history": self.history(12),
+                  "auto": self.watch is not None, "sim": self.sim, "playing": self.playing})
         return s
 
     # -- runs ---------------------------------------------------------------------------------------------------
@@ -198,6 +205,95 @@ class Hub:
     def stop(self) -> None:
         self.stop_flag.set()
 
+    def tick(self) -> None:
+        """Start by itself: once for each new sound in a running simulation, while the app is open somewhere.
+        Called every couple of seconds."""
+        if self.watch is None or self.switching.locked() or time.time() - self.last_client > 20:
+            return
+        sim, self.sim = self.watch.sim()
+        on = self.watch.playing()
+        # with several speakers on, a newly switched one is the news; otherwise keep the one it knows
+        new = [k for k in on if k != self.playing]
+        self.playing = self.playing if self.playing in on and not (len(on) > 1 and self.handled is None) else (new or [None])[0]
+        if self.sim != "running" or self.playing is None:
+            self.handled = None  # it went quiet: the next sound is news, even the same one again
+            return
+        key = (sim, self.playing)
+        if self.busy():
+            if self.s["phase"] != "homing":
+                if self.s["sound"] == self.playing:
+                    self.handled = key  # already on its way
+                else:
+                    self.stop()  # another sound started: go for that one instead
+            return
+        if key == self.handled:
+            if self.s["phase"] != "error" or self.tries >= 3:
+                return
+            self.tries += 1  # the sim had only just come up: try again
+        else:
+            self.handled, self.tries = key, 1
+        self.start(self.playing)
+
+    def watch_sim(self, watch, every_s: float = 2.0) -> None:
+        self.watch = watch
+
+        def loop():
+            told = None
+            while True:
+                try:
+                    self.tick()
+                    told = None
+                except Exception as e:
+                    if str(e) != told:  # say it once
+                        told = str(e)
+                        print(f"  can't check the sim: {e}", flush=True)
+                time.sleep(every_s)
+        threading.Thread(target=loop, daemon=True).start()
+
+    def pick(self, sound: Optional[str]) -> tuple[bool, str]:
+        """A sound was picked in the app: switch its speaker on (Cyberwave) and go."""
+        if sound not in self.sounds:
+            return False, "Pick one of the sounds."
+
+        def run():
+            with self.switching:
+                self.stop()
+                if self.thread is not None:
+                    self.thread.join(45)
+                if self.watch is not None:
+                    self._bump(**self._fresh("idle"))
+                    try:
+                        self.watch.play(sound)
+                    except Exception as e:
+                        self.log(f"couldn't switch the speaker: {e}")
+                    sim, self.sim = self.watch.sim()
+                    self.playing = sound
+                    if self.sim != "running":
+                        self.handled = None  # goes by itself once the sim runs
+                        return
+                    self.handled, self.tries = (sim, sound), 1
+                self.start(sound)
+        threading.Thread(target=run, daemon=True).start()
+        return True, "going"
+
+    def reset(self) -> tuple[bool, str]:
+        """Stop, clear the screen and drive back to the start. Then wait for the next sound."""
+        def run():
+            with self.switching:
+                self.stop()
+                if self.thread is not None:
+                    self.thread.join(45)
+                self.stop_flag.clear()
+                self._bump(**self._fresh("idle"))
+                if self.watch is not None:
+                    sim, self.sim = self.watch.sim()
+                    self.handled = (sim, self.playing) if self.sim == "running" else None
+                    if self.sim != "running":
+                        return
+                self.go_home()
+        threading.Thread(target=run, daemon=True).start()
+        return True, "resetting"
+
     def go_home(self) -> tuple[bool, str]:
         """Drive the rover back to its start spot for another take (sim only)."""
         if self.mode != "cyberwave":
@@ -214,11 +310,13 @@ class Hub:
                 robot = self.make_robot(next(iter(self.sounds)))
                 here = robot.position()
                 path = self.plan.plan(tuple(here), tuple(self.plan.start)) or []
-                keep = path[2::3] + ([path[-1]] if path else [])  # fewer, longer drives
-                for p in keep:
+                for p in path + [tuple(self.plan.start)]:
                     if self.stop_flag.is_set():
                         raise Stopped()
                     robot.go(p)
+                gap = float(np.linalg.norm(np.asarray(robot.position(), float) - np.asarray(self.plan.start, float)))
+                if gap > 0.3:
+                    raise RuntimeError(f"it stopped {gap:.1f} m from the start. Restart the simulation to put it back.")
                 self._bump(phase="idle", message="Back at the start.")
             except Stopped:
                 self._bump(phase="stopped", message="Stopped from the phone.")
