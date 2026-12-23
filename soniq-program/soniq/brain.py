@@ -1,0 +1,207 @@
+"""Soniq's loop: hear something, follow it, name it, look, report.
+
+The robot side is a small interface (`Robot`) so the same loop drives the Cyberwave sim or the offline home model.
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import asdict, dataclass, field
+from typing import Optional, Protocol
+
+import numpy as np
+
+from .audio import Detector, level_db
+from .classify import Label, SoundNamer
+from .scene import FloorPlan
+from .search import BearingSearch, LoudnessSearch, SearchResult
+
+
+class Robot(Protocol):
+    def position(self) -> tuple[float, float]: ...
+    def go(self, target: tuple[float, float]) -> tuple[float, float]: ...
+    def listen(self, seconds: float) -> np.ndarray: ...
+    def look(self, prompt: str) -> tuple[Optional[bytes], Optional[str]]: ...
+    def report(self, report: "Report", picture: Optional[bytes]) -> None: ...
+    def describe_source(self) -> str: ...
+
+
+LOOK_PROMPT = (
+    "You are the low front camera on a small home robot that just stopped where a sound was loudest. "
+    "In two short sentences, describe what is directly ahead and roughly how far away it is, "
+    "and say plainly if anything looks wrong or unsafe (water, smoke, fire, a person or child in distress). "
+    "If nothing looks wrong, say so."
+)
+
+
+GENERIC = {"Beep, bleep", "Sound effect", "Animal", "Domestic animals, pets", "Music", "Speech", "Noise",
+           "White noise", "Crying, sobbing", "Water", "Liquid", "Alarm", "Inside, small room"}
+
+
+@dataclass
+class Report:
+    heard: list[dict] = field(default_factory=list)       # top labels at the loudest spot
+    heard_first: list[dict] = field(default_factory=list)  # top labels when it first heard it
+    level_start_db: float = 0.0
+    level_end_db: float = 0.0
+    background_db: float = 0.0
+    start: tuple[float, float] = (0.0, 0.0)
+    end: tuple[float, float] = (0.0, 0.0)
+    moves: int = 0
+    metres: float = 0.0
+    stopped_because: str = ""
+    camera: Optional[str] = None
+    seconds: float = 0.0
+    audio_source: str = ""
+    method: str = ""
+    estimate: Optional[dict] = None  # where the heard directions cross (sound map)
+    track: list[dict] = field(default_factory=list)
+
+    @property
+    def label(self) -> str:
+        """The most specific of YAMNet's top labels (skips broad ones like "Beep, bleep" when a close runner-up is specific)."""
+        if not self.heard:
+            return ""
+        top = self.heard[0]
+        for h in self.heard:
+            if h["name"] not in GENERIC and h["score"] >= 0.5 * top["score"]:
+                return h["name"]
+        return top["name"]
+
+    @property
+    def headline(self) -> str:
+        return f"Soniq heard: {self.label}" if self.heard else "Soniq heard a sound"
+
+    def text(self) -> str:
+        lab = ", ".join(f"{h['name']} {h['score']:.2f}" for h in self.heard) or "no label"
+        lines = [
+            self.headline + ". It went to the loudest spot and looked.",
+            f"Sound: {lab} (YAMNet). Got {self.level_end_db - self.level_start_db:+.1f} dB louder "
+            f"over {self.metres:.1f} m in {self.moves} moves. Stopped: {self.stopped_because}.",
+            f"Camera: {self.camera}" if self.camera else "Camera: no description this run.",
+            f"Audio: {self.audio_source}.",
+        ]
+        return "\n".join(lines)
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d["headline"] = self.headline
+        d["label"] = self.label
+        return d
+
+
+class Brain:
+    def __init__(self, robot: Robot, plan: FloorPlan, namer: Optional[SoundNamer] = None,
+                 clip_s: float = 4.0, margin_db: float = 10.0, max_wait_clips: int = 30, log=print, phase=None,
+                 use_array: Optional[bool] = None):
+        self.robot, self.plan, self.clip_s, self.log = robot, plan, clip_s, log
+        self.phase = phase or (lambda name, **info: None)  # lets the phone app follow along
+        self.namer = namer or SoundNamer()
+        self.detector = Detector(margin_db=margin_db)
+        self.max_wait_clips = max_wait_clips
+        # direction finding needs all 16 mics; robots that only give one channel use loudness alone
+        self.use_array = (hasattr(robot, "listen_array") and getattr(robot, "array_ok", True)) if use_array is None else use_array
+        self.steps_heard = 0
+        self.loudest: list[tuple[float, np.ndarray]] = []  # the clips from the loudest stops, for naming
+        self.stops: list[dict] = []  # what it heard where: the sound map
+
+    def _names(self, clip) -> list[dict]:
+        return [{"name": l.name, "score": round(l.score, 3)} for l in self.namer.name(clip)]
+
+    def listen_level(self) -> float:
+        return level_db(self.robot.listen(self.clip_s))
+
+    def hear(self):
+        """Loudness and direction at one stop (16-mic array, SRP-PHAT)."""
+        from .array import srp_phat, triangulate
+
+        x = self.robot.listen_array(self.clip_s)
+        heading = float(getattr(self.robot, "heading", 0.0) or 0.0)
+        b = srp_phat(x, heading)
+        lv = level_db(x[0])
+        self.steps_heard += 1
+        pos = self.robot.position()
+        top = self._names(x[0])[:3]
+        self.loudest = sorted(self.loudest + [(lv, x[0])], key=lambda t: t[0], reverse=True)[:2]
+        self.stops.append({"x": round(float(pos[0]), 2), "y": round(float(pos[1]), 2), "db": round(lv, 1),
+                           "bearing": round(b.deg, 1), "confidence": round(b.confidence, 2)})
+        est = triangulate(self.stops)
+        self.phase("following", estimate=est, step={"n": self.steps_heard, "heading": round(float(np.degrees(heading)) % 360, 1), "top": top,"x": round(float(pos[0]), 2), "y": round(float(pos[1]), 2), "db": round(lv, 1),
+                                      "bearing": round(b.deg, 1), "confidence": round(b.confidence, 2),
+                                      "power": [round(float(v), 2) for v in b.power[::10]]})
+        return lv, b
+
+    def run(self) -> Report:
+        t0 = time.time()
+        rep = Report(audio_source=self.robot.describe_source())
+        # 1. learn the room, then wait for anything clearly louder
+        self.phase("learning")
+        while not self.detector.ready:
+            self.detector.learn(self.robot.listen(self.clip_s))
+        rep.background_db = round(self.detector.floor_db, 1)
+        self.log(f"listening · room background {rep.background_db:.1f} dBFS")
+        self.phase("listening", background_db=rep.background_db)
+        first = None
+        for _ in range(self.max_wait_clips):
+            clip = self.robot.listen(self.clip_s)
+            hit, lv = self.detector.heard(clip)
+            if hit:
+                first = clip
+                break
+        if first is None:
+            rep.stopped_because = "nothing louder than the room was heard"
+            rep.seconds = round(time.time() - t0, 1)
+            self.phase("quiet")
+            return rep
+        rep.heard_first = self._names(first)
+        self.phase("heard", heard_first=rep.heard_first, level_db=round(float(lv), 1))
+        self.log(f"heard something {lv - rep.background_db:+.1f} dB over the room · first guess: "
+                 + ", ".join(h["name"] for h in rep.heard_first))
+        # 2. how steady is it? A sound that swells and fades (a cry) needs longer listening per spot
+        steady = [level_db(self.robot.listen(self.clip_s)) for _ in range(4)]
+        spread = float(np.std(steady))
+        moves = {}
+        if spread > 0.7:  # swelling sound: listen longer and take bigger probes so distance beats the swell
+            self.clip_s = 8.0
+            moves = dict(probe_m=0.8, step_m=0.8, window=8, patience=5)
+        self.log(f"loudness varies {spread:.1f} dB at one spot · listening {self.clip_s:.0f} s per spot")
+        # 3. follow it by loudness
+        rep.start = tuple(round(v, 3) for v in self.robot.position())
+        self.phase("following")
+        if self.use_array:
+            arr = {k: v for k, v in moves.items() if k in ("window", "patience")}
+            search = BearingSearch(self.plan, go=self.robot.go, listen=self.listen_level, hear=self.hear, **arr)
+            self.log("hearing direction with the 16-mic array (SRP-PHAT)")
+        else:
+            search = LoudnessSearch(self.plan, go=self.robot.go, listen=self.listen_level, **moves)
+        res: SearchResult = search.run(rep.start)
+        rep.track = [{"x": round(s.position[0], 3), "y": round(s.position[1], 3),
+                      "db": None if s.kind == "via" else round(s.level_db, 1), "kind": s.kind,
+                      "bearing": s.bearing, "confidence": s.confidence} for s in res.track]
+        rep.method = "direction (16-mic SRP-PHAT) + loudness" if self.use_array else "loudness gradient"
+        if self.use_array:
+            from .array import triangulate
+            rep.estimate = triangulate([t for t in rep.track if t["kind"] != "via"])
+        rep.moves = len(res.track) - 1
+        pts = np.array([s.position for s in res.track])
+        rep.metres = round(float(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum()), 2)
+        rep.level_start_db = round(res.track[0].level_db, 1)
+        rep.level_end_db = round(res.end.level_db, 1)
+        rep.end = tuple(round(v, 3) for v in res.end.position)
+        rep.stopped_because = res.stopped_because
+        self.log(f"followed it {rep.metres} m in {rep.moves} moves · {rep.level_end_db - rep.level_start_db:+.1f} dB · {res.stopped_because}")
+        # 4. name it where it is loudest
+        self.phase("naming")
+        final = self.robot.listen(self.clip_s)
+        # name it from the last clip plus the two loudest clips heard on the way (one clip can mislead)
+        rep.heard = self._names(np.concatenate([final] + [c for _, c in self.loudest]))
+        self.log("sounds like: " + ", ".join(f"{h['name']} {h['score']:.2f}" for h in rep.heard))
+        # 5. look
+        self.phase("looking", heard=rep.heard)
+        picture, said = self.robot.look(LOOK_PROMPT)
+        rep.camera = said
+        self.log("camera: " + (said or "no description"))
+        rep.seconds = round(time.time() - t0, 1)
+        # 6. report
+        self.robot.report(rep, picture)
+        self.phase("found", report=rep.to_dict())
+        return rep

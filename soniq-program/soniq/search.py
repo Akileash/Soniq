@@ -1,0 +1,298 @@
+"""Following a sound by loudness alone.
+
+Soniq does not know where the sound is. It measures loudness at a few nearby spots, works out which way it
+gets louder (a local gradient), steps that way, and repeats. It stops when stepping no longer makes it louder,
+and ends at the loudest spot it measured. The floor plan is only used to avoid driving into things.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Callable
+
+import numpy as np
+
+from .scene import FloorPlan
+
+
+@dataclass
+class Step:
+    position: tuple[float, float]
+    level_db: float
+    kind: str  # "start", "probe", "step", "via" or "return"
+    bearing: float | None = None      # where the mic array heard it from (deg, world), bearing search only
+    confidence: float | None = None
+
+
+@dataclass
+class SearchResult:
+    track: list[Step] = field(default_factory=list)
+    stopped_because: str = ""
+
+    @property
+    def best(self) -> Step:
+        return max((s for s in self.track if s.kind != "via"), key=lambda s: s.level_db)
+
+    @property
+    def end(self) -> Step:
+        return [s for s in self.track if s.kind != "via"][-1]
+
+
+class LoudnessSearch:
+    def __init__(
+        self,
+        plan: FloorPlan,
+        go: Callable[[tuple[float, float]], tuple[float, float]],
+        listen: Callable[[], float],
+        probe_m: float = 0.4,
+        step_m: float = 0.5,
+        min_gain_db: float = 0.4,
+        patience: int = 3,
+        max_moves: int = 90,
+        window: int = 6,
+    ):
+        self.plan, self.go, self.listen = plan, go, listen
+        self.probe_m, self.step_m = probe_m, step_m
+        self.min_gain_db, self.patience, self.max_moves, self.window = min_gain_db, patience, max_moves, window
+
+    # -- helpers ---------------------------------------------------------------------------------------------
+    def _reachable(self, here, heading, dist):
+        """Point up to `dist` along `heading` that is free; turns up to +-90 deg to slide around obstacles."""
+        here = np.asarray(here, float)
+        for turn in (0, 25, -25, 50, -50, 75, -75, 90, -90):
+            th = heading + np.radians(turn)
+            d = np.array([np.cos(th), np.sin(th)])
+            for frac in (1.0, 0.6, 0.35):
+                target = here + d * dist * frac
+                if self.plan.segment_free(here, target):
+                    return tuple(target), turn
+        return None, None
+
+    def _move_and_listen(self, target, kind, res):
+        pos = self.go(target)
+        lv = self.listen()
+        res.track.append(Step((float(pos[0]), float(pos[1])), float(lv), kind))
+        return np.asarray(pos, float), lv
+
+    @staticmethod
+    def _gradient(points, levels):
+        """Least-squares plane fit level = c + g.x over the recent measurements."""
+        P = np.asarray(points, float)
+        A = np.c_[np.ones(len(P)), P - P.mean(axis=0)]
+        coef, *_ = np.linalg.lstsq(A, np.asarray(levels, float), rcond=None)
+        return coef[1:]
+
+    def _route(self, here, heading, dist):
+        goal = np.asarray(here) + np.array([np.cos(heading), np.sin(heading)]) * max(dist * 2.5, 1.0)
+        goal = np.clip(goal, np.asarray(self.plan.bounds[:2]) + 0.25, np.asarray(self.plan.bounds[2:]) - 0.25)
+        return self.plan.plan(tuple(here), tuple(goal))
+
+    def _advance(self, here, heading, dist, res, kind):
+        """Head `dist` metres toward `heading`, going around furniture on a planned path."""
+        path = self._route(here, heading, dist)
+        if not path:
+            return None, None
+        left, cur, legs = dist, np.asarray(here, float), []
+        for p in path:
+            p = np.asarray(p, float)
+            seg = float(np.linalg.norm(p - cur))
+            if seg >= left:
+                legs.append(cur + (p - cur) * (left / seg))
+                break
+            left -= seg; cur = p; legs.append(p)
+        if not legs or np.linalg.norm(legs[-1] - np.asarray(here)) < 0.05:
+            return None, None
+        # every leg must stay clear; if the last partial leg would graze something, stop at the last safe point
+        safe, cur = [], np.asarray(here, float)
+        for p in legs:
+            if not self.plan.segment_free(cur, p):
+                break
+            safe.append(p); cur = p
+        if not safe or np.linalg.norm(safe[-1] - np.asarray(here)) < 0.05:
+            return None, None
+        for p in safe[:-1]:
+            pos = self.go(tuple(p))
+            res.track.append(Step((float(pos[0]), float(pos[1])), float("nan"), "via"))
+        last = safe[-1]
+        return self._move_and_listen(tuple(last), kind, res)
+
+    # -- main loop -------------------------------------------------------------------------------------------
+    def run(self, start) -> SearchResult:
+        res = SearchResult()
+        here = np.asarray(start, float)
+        level = self.listen()
+        res.track.append(Step(tuple(here), float(level), "start"))
+        heading, best_level, stall, moves = 0.0, level, 0, 0
+        while moves < self.max_moves:
+            # two short probe moves at right angles; with the recent spots they give the louder direction
+            for ang in (heading, heading + np.pi / 2):
+                tgt, _ = self._reachable(here, ang, self.probe_m)
+                if tgt is not None:
+                    here, level = self._move_and_listen(tgt, "probe", res)
+                    moves += 1
+            recent = [s for s in res.track if s.kind != "via"][-self.window:]
+            if len(recent) < 3:
+                res.stopped_because = "boxed in: no room to probe"
+                break
+            g = self._gradient([s.position for s in recent], [s.level_db for s in recent])
+            if np.linalg.norm(g) < 1e-6:
+                res.stopped_because = "no direction is louder"
+                break
+            heading = float(np.arctan2(g[1], g[0]))
+            here2, level2 = self._advance(here, heading, self.step_m, res, "step")
+            if here2 is None:
+                res.stopped_because = "the louder way was blocked"
+                break
+            here, level = here2, level2
+            moves += 1
+            if level > best_level + self.min_gain_db:
+                best_level, stall = level, 0
+            else:
+                stall += 1
+                if stall >= self.patience:
+                    if self.step_m > 0.3:  # close in with smaller moves before giving up
+                        self.step_m, self.probe_m, stall = self.step_m / 2, max(0.12, self.probe_m / 2), 0
+                        continue
+                    res.stopped_because = "no longer getting louder"
+                    break
+        else:
+            res.stopped_because = "move limit reached"
+        # finish at the loudest place measured, retracing its own track so it never cuts through furniture
+        heard = [i for i, s in enumerate(res.track) if s.kind != "via"]
+        best_i = max(heard, key=lambda i: res.track[i].level_db)
+        if best_i != len(res.track) - 1:
+            target = res.track[best_i].position
+            route = self.plan.plan(tuple(here), target) if not self.plan.segment_free(here, target) else []
+            for p in route:
+                here = np.asarray(self.go(p), float)
+                res.track.append(Step((float(here[0]), float(here[1])), float("nan"), "via"))
+            if self.plan.segment_free(here, target):
+                here = np.asarray(self.go(target), float)
+            lv = self.listen()
+            res.track.append(Step((float(here[0]), float(here[1])), float(lv), "return"))
+        return res
+
+
+class BearingSearch(LoudnessSearch):
+    """Follows the sound by its direction as well as its loudness.
+
+    At each stop the 16-mic array says which way the sound comes from (SRP-PHAT). Soniq heads that way, going
+    around furniture, with big steps while it is far and quiet and smaller ones as it gets loud. If the
+    direction can't be trusted (weak or muddled), it falls back to probing for the louder side. It stops when
+    the direction swings round (it has passed the sound) and it is no longer getting louder.
+    """
+
+    def __init__(self, plan, go, listen, hear, step_m: float = 0.9, min_step_m: float = 0.25,
+                 trust: float = 0.35, max_moves: int = 40, **kw):
+        super().__init__(plan, go, listen, step_m=step_m, max_moves=max_moves, **kw)
+        self.hear, self.min_step_m, self.trust = hear, min_step_m, trust
+
+    def _route(self, here, heading, dist):
+        """Like the loudness search, but never takes a long detour that would lead away from the sound
+        (e.g. back out of a bedroom when the crib blocks the last half metre)."""
+        here = np.asarray(here, float)
+        lo, hi = np.asarray(self.plan.bounds[:2]) + 0.25, np.asarray(self.plan.bounds[2:]) - 0.25
+        for reach in (max(dist * 2.5, 1.0), dist * 1.5, dist):
+            goal = np.clip(here + np.array([np.cos(heading), np.sin(heading)]) * reach, lo, hi)
+            near = np.asarray(self.plan.nearest_free(tuple(goal)), float)
+            if np.linalg.norm(near - goal) > 0.35:
+                continue
+            path = self.plan.plan(tuple(here), tuple(near))
+            if not path:
+                continue
+            pts = np.vstack([here, np.asarray(path, float)])
+            length = float(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum())
+            if length <= 2.0 * float(np.linalg.norm(near - here)) + 0.4:
+                return path
+        return []
+
+    @staticmethod
+    def _step(pos, lv, kind, b):
+        return Step((float(pos[0]), float(pos[1])), float(lv), kind,
+                    None if b is None else round(b.deg, 1), None if b is None else round(b.confidence, 3))
+
+    def _move_and_listen(self, target, kind, res):  # used by _advance: hear direction as well as loudness
+        pos = self.go(target)
+        lv, b = self.hear()
+        res.track.append(self._step(pos, lv, kind, b))
+        self._last_b = b
+        return np.asarray(pos, float), lv
+
+    def _stop(self, target, kind, res):
+        here, lv = self._move_and_listen(target, kind, res)
+        return here, lv, self._last_b
+
+    def _advance_b(self, here, heading, dist, res, kind):
+        here2, lv = self._advance(here, heading, dist, res, kind)
+        if here2 is None:
+            return None, None, None
+        return here2, lv, self._last_b
+
+    def run(self, start) -> SearchResult:
+        res = SearchResult()
+        here = np.asarray(start, float)
+        lv, b = self.hear()
+        res.track.append(self._step(here, lv, "start", b))
+        best, stall, moves, step, last_dir, swung, excused, swings = lv, 0, 0, self.step_m, None, False, 0, 0
+        while moves < self.max_moves:
+            swung = False
+            if b is not None and b.confidence >= self.trust:
+                heading = np.radians(b.deg)
+                if last_dir is not None and abs((b.deg - last_dir + 180) % 360 - 180) > 90:
+                    step = max(self.min_step_m, step / 2)  # it swung round: the sound is close, slow down
+                    swung, swings = True, swings + 1
+                    if swings >= 3:
+                        res.stopped_because = "it is circling the sound: the direction keeps swinging round"
+                        break
+                last_dir = b.deg
+                kind = "step"
+            else:  # direction unclear: probe for the louder side like the loudness search
+                recent = [s for s in res.track if s.kind != "via"][-self.window:]
+                for ang in (0.0, np.pi / 2) if len(recent) < 3 else ():
+                    tgt, _ = self._reachable(here, ang, self.probe_m)
+                    if tgt is not None:
+                        here, lv, b = self._stop(tgt, "probe", res)
+                        moves += 1
+                recent = [s for s in res.track if s.kind != "via"][-self.window:]
+                if len(recent) < 3:
+                    res.stopped_because = "boxed in: no room to probe"
+                    break
+                g = self._gradient([s.position for s in recent], [s.level_db for s in recent])
+                heading = float(np.arctan2(g[1], g[0]))
+                kind = "probe"
+            nxt = self._advance_b(here, heading, step, res, kind)
+            if nxt[0] is None:
+                if step > self.min_step_m:
+                    step = max(self.min_step_m, step / 2)
+                    continue
+                res.stopped_because = "the sound is just past furniture or a wall it can't drive through"
+                break
+            prev_dir = last_dir
+            here, lv, b = nxt
+            moves += 1
+            steady = (b is not None and b.confidence >= self.trust and prev_dir is not None
+                      and abs((b.deg - prev_dir + 180) % 360 - 180) <= 90 and not swung)
+            if lv > best + self.min_gain_db:
+                best, stall, excused = lv, 0, 0
+            elif steady and step > self.min_step_m and excused < 2:
+                excused += 1  # a clear, steady direction outranks a quieter clip or two (beeps and cries come and go)
+            else:
+                stall += 1
+                step = max(self.min_step_m, step * 0.6)
+                if stall >= self.patience:
+                    res.stopped_because = "it came round to the sound and stopped getting louder"
+                    break
+        else:
+            res.stopped_because = "move limit reached"
+        heard = [i for i, s in enumerate(res.track) if s.kind != "via"]
+        best_i = max(heard, key=lambda i: res.track[i].level_db)
+        if best_i != len(res.track) - 1:
+            target = res.track[best_i].position
+            route = self.plan.plan(tuple(here), target) if not self.plan.segment_free(here, target) else []
+            for p in route:
+                here = np.asarray(self.go(p), float)
+                res.track.append(Step((float(here[0]), float(here[1])), float("nan"), "via"))
+            if self.plan.segment_free(here, target):
+                here = np.asarray(self.go(target), float)
+            lv, b = self.hear()
+            res.track.append(self._step(here, lv, "return", b))
+        return res

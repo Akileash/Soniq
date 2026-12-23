@@ -1,0 +1,376 @@
+{
+ "method": "direction (16-mic SRP-PHAT) + loudness",
+ "found": "stopped within 0.3 m of the closest spot the rover can reach (the baby is inside a crib, the leak inside a cabinet)",
+ "fire_alarm": {
+  "found": 8,
+  "runs": 8,
+  "median_dist": 0.25,
+  "median_extra": 0.06,
+  "median_stops": 12.0,
+  "median_metres": 6.525,
+  "labels": [
+   "Smoke detector, smoke alarm"
+  ],
+  "rows": [
+   {
+    "seed": 0,
+    "dist": 0.28,
+    "closest_reachable": 0.19,
+    "extra": 0.09,
+    "stops": 9,
+    "moves": 9,
+    "metres": 5.88,
+    "label": "Smoke detector, smoke alarm"
+   },
+   {
+    "seed": 1,
+    "dist": 0.2,
+    "closest_reachable": 0.19,
+    "extra": 0.01,
+    "stops": 16,
+    "moves": 16,
+    "metres": 7.61,
+    "label": "Smoke detector, smoke alarm"
+   },
+   {
+    "seed": 2,
+    "dist": 0.25,
+    "closest_reachable": 0.19,
+    "extra": 0.06,
+    "stops": 12,
+    "moves": 12,
+    "metres": 6.49,
+    "label": "Smoke detector, smoke alarm"
+   },
+   {
+    "seed": 3,
+    "dist": 0.28,
+    "closest_reachable": 0.19,
+    "extra": 0.09,
+    "stops": 17,
+    "moves": 17,
+    "metres": 7.97,
+    "label": "Smoke detector, smoke alarm"
+   },
+   {
+    "seed": 4,
+    "dist": 0.36,
+    "closest_reachable": 0.19,
+    "extra": 0.17,
+    "stops": 9,
+    "moves": 9,
+    "metres": 5.94,
+    "label": "Smoke detector, smoke alarm"
+   },
+   {
+    "seed": 5,
+    "dist": 0.25,
+    "closest_reachable": 0.19,
+    "extra": 0.06,
+    "stops": 12,
+    "moves": 12,
+    "metres": 6.5,
+    "label": "Smoke detector, smoke alarm"
+   },
+   {
+    "seed": 6,
+    "dist": 0.25,
+    "closest_reachable": 0.19,
+    "extra": 0.06,
+    "stops": 14,
+    "moves": 14,
+    "metres": 7.01,
+    "label": "Smoke detector, smoke alarm"
+   },
+   {
+    "seed": 7,
+    "dist": 0.2,
+    "closest_reachable": 0.19,
+    "extra": 0.01,
+    "stops": 12,
+    "moves": 12,
+    "metres": 6.55,
+    "label": "Smoke detector, smoke alarm"
+   }
+  ]
+ },
+ "burst_pipe": {
+  "found": 8,
+  "runs": 8,
+  "median_dist": 0.08,
+  "median_extra": 0.03,
+  "median_stops": 13.0,
+  "median_metres": 7.48,
+  "labels": [
+   "Drip"
+  ],
+  "rows": [
+   {
+    "seed": 0,
+    "dist": 0.2,
+    "closest_reachable": 0.04,
+    "extra": 0.16,
+    "stops": 13,
+    "moves": 13,
+    "metres": 7.71,
+    "label": "Drip"
+   },
+   {
+    "seed": 1,
+    "dist": 0.15,
+    "closest_reachable": 0.04,
+    "extra": 0.11,
+    "stops": 12,
+    "moves": 12,
+    "metres": 7.56,
+    "label": "Drip"
+   },
+   {
+    "seed": 2,
+    "dist": 0.04,
+    "closest_reachable": 0.04,
+    "extra": 0.0,
+    "stops": 13,
+    "moves": 13,
+    "metres": 7.44,
+    "label": "Drip"
+   },
+   {
+    "seed": 3,
+    "dist": 0.06,
+    "closest_reachable": 0.04,
+    "extra": 0.02,
+    "stops": 12,
+    "moves": 12,
+    "metres": 7.45,
+    "label": "Drip"
+   },
+   {
+    "seed": 4,
+    "dist": 0.08,
+    "closest_reachable": 0.04,
+    "extra": 0.03,
+    "stops": 13,
+    "moves": 13,
+    "metres": 7.48,
+    "label": "Drip"
+   },
+   {
+    "seed": 5,
+    "dist": 0.06,
+    "closest_reachable": 0.04,
+    "extra": 0.02,
+    "stops": 12,
+    "moves": 12,
+    "metres": 7.46,
+    "label": "Drip"
+   },
+   {
+    "seed": 6,
+    "dist": 0.08,
+    "closest_reachable": 0.04,
+    "extra": 0.03,
+    "stops": 13,
+    "moves": 13,
+    "metres": 7.48,
+    "label": "Drip"
+   },
+   {
+    "seed": 7,
+    "dist": 0.09,
+    "closest_reachable": 0.04,
+    "extra": 0.05,
+    "stops": 13,
+    "moves": 13,
+    "metres": 7.54,
+    "label": "Drip"
+   }
+  ]
+ },
+ "slow_leak": {
+  "found": 8,
+  "runs": 8,
+  "median_dist": 0.17,
+  "median_extra": 0.08,
+  "median_stops": 10.5,
+  "median_metres": 5.744999999999999,
+  "labels": [
+   "Drip"
+  ],
+  "rows": [
+   {
+    "seed": 0,
+    "dist": 0.09,
+    "closest_reachable": 0.09,
+    "extra": 0.0,
+    "stops": 11,
+    "moves": 13,
+    "metres": 5.95,
+    "label": "Drip"
+   },
+   {
+    "seed": 1,
+    "dist": 0.14,
+    "closest_reachable": 0.09,
+    "extra": 0.05,
+    "stops": 11,
+    "moves": 13,
+    "metres": 5.77,
+    "label": "Drip"
+   },
+   {
+    "seed": 2,
+    "dist": 0.2,
+    "closest_reachable": 0.09,
+    "extra": 0.11,
+    "stops": 10,
+    "moves": 12,
+    "metres": 5.7,
+    "label": "Drip"
+   },
+   {
+    "seed": 3,
+    "dist": 0.14,
+    "closest_reachable": 0.09,
+    "extra": 0.05,
+    "stops": 11,
+    "moves": 13,
+    "metres": 5.77,
+    "label": "Drip"
+   },
+   {
+    "seed": 4,
+    "dist": 0.2,
+    "closest_reachable": 0.09,
+    "extra": 0.11,
+    "stops": 10,
+    "moves": 12,
+    "metres": 5.7,
+    "label": "Drip"
+   },
+   {
+    "seed": 5,
+    "dist": 0.2,
+    "closest_reachable": 0.09,
+    "extra": 0.11,
+    "stops": 10,
+    "moves": 12,
+    "metres": 5.72,
+    "label": "Drip"
+   },
+   {
+    "seed": 6,
+    "dist": 0.14,
+    "closest_reachable": 0.09,
+    "extra": 0.05,
+    "stops": 11,
+    "moves": 13,
+    "metres": 5.77,
+    "label": "Drip"
+   },
+   {
+    "seed": 7,
+    "dist": 0.2,
+    "closest_reachable": 0.09,
+    "extra": 0.11,
+    "stops": 10,
+    "moves": 12,
+    "metres": 5.7,
+    "label": "Drip"
+   }
+  ]
+ },
+ "crying_baby": {
+  "found": 8,
+  "runs": 8,
+  "median_dist": 0.71,
+  "median_extra": 0.15,
+  "median_stops": 5.0,
+  "median_metres": 4.35,
+  "labels": [
+   "Baby cry, infant cry"
+  ],
+  "rows": [
+   {
+    "seed": 0,
+    "dist": 0.71,
+    "closest_reachable": 0.56,
+    "extra": 0.15,
+    "stops": 5,
+    "moves": 5,
+    "metres": 4.34,
+    "label": "Baby cry, infant cry"
+   },
+   {
+    "seed": 1,
+    "dist": 0.71,
+    "closest_reachable": 0.56,
+    "extra": 0.15,
+    "stops": 5,
+    "moves": 5,
+    "metres": 4.35,
+    "label": "Baby cry, infant cry"
+   },
+   {
+    "seed": 2,
+    "dist": 0.71,
+    "closest_reachable": 0.56,
+    "extra": 0.15,
+    "stops": 5,
+    "moves": 5,
+    "metres": 4.35,
+    "label": "Baby cry, infant cry"
+   },
+   {
+    "seed": 3,
+    "dist": 0.71,
+    "closest_reachable": 0.56,
+    "extra": 0.15,
+    "stops": 5,
+    "moves": 5,
+    "metres": 4.35,
+    "label": "Baby cry, infant cry"
+   },
+   {
+    "seed": 4,
+    "dist": 0.71,
+    "closest_reachable": 0.56,
+    "extra": 0.15,
+    "stops": 5,
+    "moves": 5,
+    "metres": 4.35,
+    "label": "Baby cry, infant cry"
+   },
+   {
+    "seed": 5,
+    "dist": 0.56,
+    "closest_reachable": 0.56,
+    "extra": 0.0,
+    "stops": 8,
+    "moves": 8,
+    "metres": 4.87,
+    "label": "Baby cry, infant cry"
+   },
+   {
+    "seed": 6,
+    "dist": 0.71,
+    "closest_reachable": 0.56,
+    "extra": 0.15,
+    "stops": 5,
+    "moves": 5,
+    "metres": 4.34,
+    "label": "Baby cry, infant cry"
+   },
+   {
+    "seed": 7,
+    "dist": 0.71,
+    "closest_reachable": 0.56,
+    "extra": 0.15,
+    "stops": 5,
+    "moves": 5,
+    "metres": 4.35,
+    "label": "Baby cry, infant cry"
+   }
+  ]
+ }
+}

@@ -1,0 +1,109 @@
+# Soniq
+
+**A home robot for people who can't hear the house.**
+
+Soniq listens for any sound that's louder than the room, drives to where it's loudest, names the sound, looks with its camera, and sends one clear alert: what it heard, where it went, and what it saw.
+
+It isn't trained on a list of sounds. A smoke alarm, a leak and a crying baby all go through the same six steps.
+
+![Soniq following a crying baby through the bedroom doorway in the offline home](docs/offline-crying_baby.svg)
+
+*Offline test home (synthetic acoustics). Green lines: where the 16-mic array heard the cry from at each stop. It points at the doorway, not through the wall.*
+
+## How it works
+
+| | Step | What Soniq does |
+|---|---|---|
+| 1 | **Hear** | Learns how loud the room is, then reacts to anything 10 dB louder |
+| 2 | **Find the direction** | Runs SRP-PHAT on the 16-mic array: the phase-only cross-correlation of all 120 mic pairs, scanned over 360 degrees, using the real mic layout of the Cyberwave mic-array twin |
+| 3 | **Follow** | Heads where the sound comes from, around furniture, with big steps while it's far and smaller ones as it gets loud. If the direction is unclear it probes for the louder side. It stops when the direction swings round (it has passed the sound) and it's no longer getting louder |
+| 4 | **Name** | Asks YAMNet, Google's open sound model (521 everyday sounds), what it's hearing, using the clips from the loudest spots |
+| 5 | **Look** | Grabs the front camera frame and asks a vision model an open question about it |
+| 6 | **Report** | Pops up on your phone with the picture, posts an alert in Cyberwave, and saves the run |
+
+The floor plan is only used to avoid bumping into things. Soniq is never told which sound is playing or where.
+
+In the phone app you can watch it decide: the direction it hears shows on the camera view and on a small radar, and each stop gets a line like "Heard it 34° left, 94% sure · sounds like crying, sobbing".
+
+**Sound map.** As it goes, Soniq draws its own map from what it heard: a dot for each stop (darker is louder), a line for the direction the array heard, and a ring where those lines cross. That crossing is a least-squares triangulation from its own measurements. For the baby, the lines cross at the bedroom doorway, which is where the cry comes out. The map doesn't show walls: Soniq has no camera or lidar mapping, and it drives around furniture using the scene's layout.
+
+## Run it on your computer
+
+You need [Docker Desktop](https://www.docker.com/products/docker-desktop/). With a Cyberwave API key Soniq drives the sim; without one it runs the offline test home, so anyone can try it.
+
+1. Get the code and open a terminal in this folder.
+2. Make your settings file:
+   ```bash
+   cp .env.example .env
+   ```
+3. To use the sim, open `.env` in a text editor and paste your key after `CYBERWAVE_API_KEY=`. The key stays in that file on your computer, and git ignores `.env`, so it never gets committed. Leave it empty to try the offline test home.
+4. Start Soniq and its phone app with one command:
+   ```bash
+   docker compose up --build
+   ```
+5. Open the app:
+   - **On this computer:** http://localhost:8080
+   - **On your phone:** join the same Wi-Fi and open `http://<your computer's address>:8080`. On Windows, `ipconfig` shows it as IPv4 Address. On a Mac it's in System Settings, Wi-Fi, Details. If Windows asks whether Docker may use the network, allow it on private networks.
+   - **Full screen:** on iPhone, tap Share, then Add to Home Screen. On Android, use the browser menu's Add to Home screen.
+6. For the sim: open the scene in Cyberwave, start the simulation, switch the **Soniq look** workflow to Active, and turn on one speaker. Then tap **Check setup** at the bottom of the app (or run `docker compose run --rm soniq check`): each line says what's ready and how to fix what isn't.
+7. In the app, pick the same sound and tap **Listen**. The app shows Soniq learning the room, hearing the sound and following it. When it stops, a full-screen alert pops up with the sound's name, the camera picture and what the camera saw.
+8. For another take, tap **Back to start** and the rover drives back to its start spot. Restarting the simulation works too.
+9. When you're done, stop the simulation, set **Soniq look** back to Inactive, and press Ctrl+C in the terminal.
+
+Each run saves `runs/<time>-<sound>.json`, a `.svg` top-down map, and the camera picture as `.jpg`. The alert also appears in Cyberwave.
+
+About alerts: the alert flashes the screen edge and, on Android, vibrates. iPhones don't let web pages vibrate. System notifications need a secure page, so they work on the computer at `localhost` (tap **Turn on alerts**), but not at a plain Wi-Fi address.
+
+Other commands:
+
+```bash
+docker compose run --rm soniq check                        # is everything ready for a run on the sim?
+docker compose run --rm soniq offline --sound fire_alarm   # one run in the terminal, no account needed
+docker compose run --rm soniq run                          # one run on the sim in the terminal
+docker compose run --rm soniq sounds                       # what YAMNet hears in each test sound
+docker compose run --rm --entrypoint pytest soniq          # the tests, no account needed
+```
+
+## The test home
+
+The Cyberwave scene is a small apartment with four sounds. One plays at a time, and Soniq is never told which.
+
+| Sound | Where | YAMNet's top label |
+|---|---|---|
+| Slow leak | Under the kitchen sink | Drip |
+| Burst pipe | Laundry corner | Liquid, Drip, Water |
+| Fire alarm | By the front door | Smoke detector, smoke alarm |
+| Crying baby | Bedroom crib, behind a wall with a doorway | Baby cry, infant cry |
+
+The leak, pipe and baby are recorded, public-domain (CC0) sounds. The fire alarm is a synthetic 3.1 kHz T3 pattern. Sources are in [sounds/CREDITS.md](sounds/CREDITS.md).
+
+## Results so far
+
+Offline test home (synthetic acoustics), 8 runs per sound, Dec 22 2026. "Found" means it stopped within 0.3 m of the closest spot the rover can reach (the baby is inside a crib and the leak inside a cabinet, so it can't touch either). Raw numbers: `docs/offline-benchmark-direction.json` and `docs/offline-benchmark-loudness.json`, made by `scripts/benchmark.py`.
+
+| Sound | Direction + loudness: found | Median trip | Loudness only: found | Median trip |
+|---|---|---|---|---|
+| Fire alarm | 8 of 8 | 12 stops, 6.5 m | 8 of 8 | 37 stops, 12.7 m |
+| Burst pipe | 8 of 8 | 13 stops, 7.5 m | 8 of 8 | 63 stops, 27.0 m |
+| Slow leak | 8 of 8 | 10.5 stops, 5.7 m | 7 of 8 | 91 stops, 35.0 m |
+| Crying baby | 8 of 8 | 5 stops, 4.3 m | 6 of 8 | 46 stops, 16.5 m |
+
+Hearing the direction cuts the stops to between a tenth and a third, and the distance driven to about half or less. It also gets the baby through the doorway every time. With direction finding, YAMNet gave the same label on every run of a sound: Smoke detector for the alarm, Drip for the leak and the burst pipe, Baby cry for the baby.
+
+## What's real and what isn't
+
+- **Real:** the Cyberwave MuJoCo sim, the rover driving through the scene, its camera picture, the alert, the phone app, and YAMNet running on every clip.
+- **Synthetic:** the offline home's acoustics (loudness falls with distance, each interior wall costs 10 dB, sound also bends through open doorways) and the 16-mic array signals built from those sound paths, plus eight random wall reflections and hiss on every mic. In the sim today, hearing uses the same model with the rover's real position (`SONIQ_EARS=scene`). The cloud sim streams one mono mic, so 16-mic direction finding can't run on sim audio yet; the SRP-PHAT code itself is real and tested. With `SONIQ_EARS=live`, Soniq uses loudness alone.
+- **Known limits:** close to the sound the direction swings around, so Soniq stops beside it rather than on it, which can be just outside a cabinet or a crib. Real rooms echo more than the model, which would make the direction less sure; Soniq then falls back to probing for the louder side. Obstacle avoidance uses the scene's floor plan, not the camera.
+
+## Layout
+
+```
+soniq/            hearing, direction finding (array.py), search, naming, report; the offline home and the Cyberwave robot
+soniq/webapp/     the phone app (one page, installable to the home screen)
+scenes/           floor plan and test sounds for the Cyberwave scene
+sounds/           the four test sounds and their credits
+tests/            run without an account
+docs/             maps and results from offline runs
+scripts/          the offline benchmark
+```
