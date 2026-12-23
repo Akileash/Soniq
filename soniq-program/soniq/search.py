@@ -183,10 +183,11 @@ class BearingSearch(LoudnessSearch):
     """
 
     def __init__(self, plan, go, listen, hear, step_m: float = 0.9, min_step_m: float = 0.25,
-                 trust: float = 0.35, max_moves: int = 40, where=None, **kw):
+                 trust: float = 0.35, max_moves: int = 40, where=None, near_m: float = 0.8, **kw):
         super().__init__(plan, go, listen, step_m=step_m, max_moves=max_moves, **kw)
         self.hear, self.min_step_m, self.trust = hear, min_step_m, trust
         self.where = where or (lambda: None)  # where the heard directions cross so far, if they do
+        self.near_m = near_m
         self.refusals, self.max_refusals = 0, 12
         self._last_b = None
 
@@ -233,6 +234,23 @@ class BearingSearch(LoudnessSearch):
             return None
         return float(np.hypot(e["x"] - here[0], e["y"] - here[1]))
 
+    def _arrived(self, here, res) -> bool:
+        """Close enough to look: the directions cross within NEAR_M, they agree, and it really got louder the way
+        it does near a source. Sound coming through a doorway also seems to start at the doorway, so directions
+        that cross there don't count: Soniq goes on into the doorway."""
+        e = self.where()
+        if not e or e["used"] < 3 or e["spread_m"] > 0.3:
+            return False
+        src = np.array([e["x"], e["y"]])
+        if np.linalg.norm(src - here) > self.near_m or self.plan.walls_crossed(here, src) or self.plan.at_doorway(src):
+            return False
+        pts = [t for t in res.track if t.kind != "via"][-6:]
+        far = np.log10([max(0.25, float(np.linalg.norm(src - np.asarray(t.position)))) for t in pts])
+        if np.ptp(far) < 0.2:
+            return False
+        rise = -float(np.polyfit(far, [t.level_db for t in pts], 1)[0])  # dB per tenfold; 20 in the open
+        return rise >= 13.0
+
     def _stop(self, target, kind, res):
         here, lv = self._move_and_listen(target, kind, res)
         return here, lv, self._last_b
@@ -248,7 +266,7 @@ class BearingSearch(LoudnessSearch):
         here = np.asarray(start, float)
         lv, b = self.hear()
         res.track.append(self._step(here, lv, "start", b))
-        best, stall, moves, step, last_dir, swung, excused, swings = lv, 0, 0, self.step_m, None, False, 0, 0
+        best, stall, moves, step, last_dir, swung, excused, swings, stuck = lv, 0, 0, self.step_m, None, False, 0, 0, 0
         while moves < self.max_moves:
             swung = False
             if b is not None and b.confidence >= self.trust:
@@ -293,12 +311,21 @@ class BearingSearch(LoudnessSearch):
                 res.stopped_because = "the sound is just past furniture or a wall it can't drive through"
                 break
             prev_dir = last_dir
+            stuck = stuck + 1 if np.linalg.norm(nxt[0] - here) < 0.12 else 0
             here, lv, b = nxt
             moves += 1
+            if self._arrived(here, res):
+                res.stopped_because = "it's right by the sound"
+                return res
+            if stuck >= 2:
+                res.stopped_because = "the sound is just past furniture or a wall it can't drive through"
+                break
             steady = (b is not None and b.confidence >= self.trust and prev_dir is not None
                       and abs((b.deg - prev_dir + 180) % 360 - 180) <= 90 and not swung)
             if lv > best + self.min_gain_db:
                 best, stall, excused = lv, 0, 0
+                if steady and swings == 0 and (self._left(here) or 9.0) > 1.0:
+                    step = min(self.step_m, step * 1.6)  # on its way again after a few quiet clips: speed up
             elif steady and step > self.min_step_m and excused < 2:
                 excused += 1  # a clear, steady direction outranks a quieter clip or two (beeps and cries come and go)
             else:

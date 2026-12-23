@@ -107,9 +107,12 @@ class CyberwaveRobot:
     def position(self):
         return self._pos
 
-    def go(self, target):
+    def go(self, target, face=None):
         """Drive to (x, y) and wait for the sim to say it got there. Never raises for a slow or missing
-        acknowledgment: Soniq carries on from wherever the rover really is."""
+        acknowledgment: Soniq carries on from wherever the rover really is.
+
+        `face` is a point to look at on arrival. Without a yaw the sim swings the rover back to 0 degrees when
+        it stops, so a drive with nothing to face keeps the direction it drove in."""
         x, y = float(target[0]), float(target[1])
         before = np.asarray(self._pos, float)
         gap = np.array([x, y]) - before
@@ -118,9 +121,14 @@ class CyberwaveRobot:
             aim = np.array([x, y]) + gap / dist * STOPS_SHORT_M
             if self.plan.segment_free(before, aim, margin=-0.05) and self.plan.free(aim):
                 x, y = float(aim[0]), float(aim[1])
+        if face is not None:
+            to = np.asarray(face, float) - np.asarray(target, float)[:2]
+        else:
+            to = gap
+        yaw = float(np.arctan2(to[1], to[0])) if np.linalg.norm(to) > 0.02 else self.heading
         status = None
         try:
-            resp = self.rover.navigation.goto(position=[x, y, self.plan.z])
+            resp = self.rover.navigation.goto(position=[x, y, self.plan.z], yaw=yaw)
             action = resp.get("action_id") if isinstance(resp, dict) else getattr(resp, "action_id", None)
             if action:
                 try:
@@ -141,19 +149,44 @@ class CyberwaveRobot:
             self._pos = live
         elif status == "completed":
             self._pos = (x, y)  # the sim confirmed it arrived; use the target
-        d = np.asarray(self._pos, float) - before
         facing = self._read_heading()
-        if facing is not None:
-            self.heading = facing
-        elif np.linalg.norm(d) > 0.02:
-            self.heading = float(np.arctan2(d[1], d[0]))  # rover faces the way it drove
+        self.heading = yaw if facing is None else facing
         return self._pos
+
+    def turn_to(self, point) -> float:
+        """Turn on the spot to face `point`. Returns how far off it still is, in degrees."""
+        here = np.asarray(self._pos, float)
+        to = np.asarray(point, float) - here
+        want = float(np.arctan2(to[1], to[0]))
+
+        def off() -> float:
+            return abs(float(np.degrees((want - self.heading + np.pi) % (2 * np.pi) - np.pi)))
+
+        for _ in range(2):
+            if off() < 10:
+                break
+            self.go(tuple(here), face=point)
+            tries = 0
+            while off() >= 10 and tries < 100:  # up to about 15 s: it turns slowly once it has stopped driving
+                time.sleep(self.settle_s)
+                tries += 1
+                now = self._read_heading()
+                self.heading = self.heading if now is None else now
+        if self.settle_s:
+            time.sleep(0.8)  # let the camera stream catch up with where it faces now
+        return off()
 
     def _settle(self, live, tries: int = 10):
         """The sim can say "completed" a moment before the last pose arrives: wait until it stops changing."""
+        last = self._read_heading()
         for _ in range(tries):
             time.sleep(self.settle_s)
-            now = self._read_position()
+            now, turned = self._read_position(), self._read_heading()
+            still = turned is None or last is None or abs((turned - last + np.pi) % (2 * np.pi) - np.pi) < 0.02
+            last = turned
+            if not still:
+                live = now or live
+                continue
             if now is None or np.linalg.norm(np.asarray(now) - np.asarray(live)) < 0.01:
                 return now or live
             live = now
@@ -216,12 +249,23 @@ class CyberwaveRobot:
                 t0 = time.time()
                 while not run.is_terminal and time.time() - t0 < 60:
                     time.sleep(2); run = run.refresh()
-                said = _first_text(run.result) if run.status in ("success", "completed") else None
+                if run.status in ("success", "completed"):
+                    # the run's own result stays empty: the text is in the output of the steps
+                    said = _first_text(run.result) or self._said_in_steps(run)
                 if said is None:
                     self.log(f"camera description: workflow ended {run.status} {run.error or ''}".strip())
             except Exception as e:
                 self.log(f"camera description failed: {e}")
         return picture, said
+
+    def _said_in_steps(self, run) -> Optional[str]:
+        """The camera model's answer, from the output of the workflow's steps (last step first)."""
+        full = self.cw.api.src_app_api_workflows_get_workflow_execution(run.workflow_id, run.uuid)
+        for step in reversed(sorted(full.node_executions or [], key=lambda n: str(n.started_at))):
+            text = _find_answer(step.output_data)
+            if text:
+                return text
+        return None
 
     def report(self, report, picture) -> None:
         try:
@@ -252,6 +296,21 @@ def _why(resp) -> str:
     if isinstance(resp, list):
         return _why(resp[0]) if resp else "no reason given"
     return str(resp)[:300]
+
+
+def _find_answer(obj) -> Optional[str]:
+    """A "result" text anywhere inside a step's output (never the prompt it was asked with)."""
+    if isinstance(obj, dict):
+        r = obj.get("result")
+        if isinstance(r, str) and len(r.split()) > 3 and not r.startswith("Waiting for"):
+            return r.strip()
+        obj = list(obj.values())
+    if isinstance(obj, list):
+        for v in obj:
+            t = _find_answer(v)
+            if t:
+                return t
+    return None
 
 
 def _first_text(obj) -> Optional[str]:

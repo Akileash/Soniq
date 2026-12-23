@@ -22,7 +22,7 @@ class FakeSim:
 
     def __init__(self, start, drop_ack_every=0, alert_fails=False, hidden=(), empty_poses=0):
         self.plan, self.hidden, self.refusals = FloorPlan.load(SCENE), list(hidden), 0
-        self.pos = np.asarray(start, float)
+        self.pos, self.yaw, self.frames = np.asarray(start, float), 0.0, []
         self.drives, self.alerts, self.runs = 0, [], []
         self.empty_poses = empty_poses
         self.drop_ack_every, self.alert_fails = drop_ack_every, alert_fails
@@ -37,10 +37,10 @@ def fake_sdk(sim: FakeSim):
                 sim.empty_poses -= 1
                 return types.SimpleNamespace(translation_dict=lambda: {"x": 0.0, "y": 0.0, "z": 0.0}, orientation_dict=lambda: None)
             return types.SimpleNamespace(translation_dict=lambda: {"x": float(sim.pos[0]), "y": float(sim.pos[1]), "z": 0.06},
-                                         orientation_dict=lambda: None)
+                                         orientation_dict=lambda: {"w": np.cos(sim.yaw / 2), "x": 0.0, "y": 0.0, "z": np.sin(sim.yaw / 2)})
 
     class Nav:
-        def goto(self, position=None, **kw):
+        def goto(self, position=None, yaw=None, **kw):
             assert sim.mode == "simulation", "drive sent to the real robot, not the sim"
             target = np.asarray(position[:2], float)
             for x0, y0, x1, y1 in list(sim.plan.obstacles.values()) + sim.hidden:
@@ -48,6 +48,7 @@ def fake_sdk(sim: FakeSim):
                     sim.refusals += 1
                     return {"detail": "The target is within the safety margin of a known obstacle"}
             sim.drives += 1
+            sim.yaw = 0.0 if yaw is None else yaw  # like the real sim: it swings back to 0 when no yaw is given
             gap = target - sim.pos
             dist = float(np.linalg.norm(gap))
             if dist > 0.12:
@@ -70,11 +71,12 @@ def fake_sdk(sim: FakeSim):
         pose, navigation, alerts = Pose(), Nav(), Alerts()
 
         def get_frame(self, fmt="bytes", source="cloud"):
+            sim.frames.append((tuple(sim.pos), sim.yaw))
             return b"\xff\xd8fakejpeg"
 
     class Run:
         status, is_terminal, error = "success", True, None
-        result = {"result": "A wet floor under an open sink cabinet, about half a metre ahead."}
+        result, uuid, workflow_id = None, "run-1", "wf-1"  # the real run has no result of its own
 
         def refresh(self):
             return self
@@ -87,6 +89,14 @@ def fake_sdk(sim: FakeSim):
     class Cyberwave:
         def __init__(self, mode="live"):
             sim.mode = mode
+            step = lambda at, out: types.SimpleNamespace(started_at=at, output_data=out)  # noqa: E731
+            steps = [step(1, [{"params": {"prompt": "Describe what is directly ahead"}}]),
+                     step(2, [{"data": {"metadata": {"analysis": {"result": "Waiting for the camera model."}}}}]),
+                     step(3, [{"data": {"metadata": {"analysis": {
+                         "prompt": "Describe what is directly ahead",
+                         "result": "A wet floor under an open sink cabinet, about half a metre ahead."}}}}])]
+            self.api = types.SimpleNamespace(src_app_api_workflows_get_workflow_execution=lambda wf, run:
+                                             types.SimpleNamespace(node_executions=steps))
             self.workflows = types.SimpleNamespace(get=lambda slug: Workflow())
 
         def twin(self, twin_id=None, environment_id=None):
@@ -95,13 +105,13 @@ def fake_sdk(sim: FakeSim):
     return types.SimpleNamespace(Cyberwave=Cyberwave)
 
 
-def run_once(monkeypatch, sound="slow_leak", **simkw):
+def run_once(monkeypatch, sound="slow_leak", start=None, **simkw):
     from soniq.backends.cyberwave import CyberwaveRobot
     from soniq.brain import Brain
     from soniq.classify import SoundNamer
 
     plan = FloorPlan.load(SCENE)
-    sim = FakeSim(plan.start, **simkw)
+    sim = FakeSim(start or plan.start, **simkw)
     monkeypatch.setitem(sys.modules, "cyberwave", fake_sdk(sim))
     robot = CyberwaveRobot(plan, rover="earbot/twins/rover-grounded", mic="earbot/twins/mic-array",
                            environment="earbot/envs/earbot-lab", ears="scene", scene_path=SCENE,
@@ -113,7 +123,7 @@ def run_once(monkeypatch, sound="slow_leak", **simkw):
 def test_full_run_on_stand_in_sdk(monkeypatch):
     sim, robot, rep = run_once(monkeypatch)
     assert rep.method.startswith("direction")
-    assert np.linalg.norm(np.asarray(rep.end) - np.array([2.0, 0.0])) < 0.6
+    assert np.linalg.norm(np.asarray(rep.end) - np.array([2.0, 0.0])) < 0.95
     assert sim.drives > 3
     assert rep.camera and "sink" in rep.camera
     assert robot.last_picture == b"\xff\xd8fakejpeg"
@@ -123,7 +133,7 @@ def test_full_run_on_stand_in_sdk(monkeypatch):
 
 def test_keeps_going_without_acks_or_alerts(monkeypatch):
     sim, robot, rep = run_once(monkeypatch, drop_ack_every=3, alert_fails=True)
-    assert np.linalg.norm(np.asarray(rep.end) - np.array([2.0, 0.0])) < 0.6
+    assert np.linalg.norm(np.asarray(rep.end) - np.array([2.0, 0.0])) < 0.95
     assert not sim.alerts  # alert failed, but the run still finished with a report
     assert rep.heard
 
@@ -135,7 +145,7 @@ LIGHTS = [(x - 0.6, y - 0.125, x + 0.6, y + 0.125) for x in (-3, 0, 3) for y in 
 @pytest.mark.parametrize("sound,source", [("fire_alarm", (0.8, -2.88)), ("slow_leak", (2.0, 0.0))])
 def test_gets_there_when_the_sim_refuses_some_drives(monkeypatch, sound, source):
     sim, robot, rep = run_once(monkeypatch, sound=sound, hidden=LIGHTS)
-    assert np.linalg.norm(np.asarray(rep.end) - np.asarray(source)) < 0.75, (rep.end, rep.stopped_because)
+    assert np.linalg.norm(np.asarray(rep.end) - np.asarray(source)) < 0.95, (rep.end, rep.stopped_because)
     assert np.linalg.norm(np.asarray(robot.position()) - sim.pos) < 0.02  # it knows where it really is
     assert rep.level_end_db > rep.level_start_db + 8
 
@@ -143,18 +153,25 @@ def test_gets_there_when_the_sim_refuses_some_drives(monkeypatch, sound, source)
 def test_plan_keeps_the_sims_safety_gap(monkeypatch):
     sim, robot, rep = run_once(monkeypatch, sound="fire_alarm")
     assert sim.refusals == 0  # with the scene file right, no drive is refused
-    assert np.linalg.norm(np.asarray(rep.end) - np.array([0.8, -2.88])) < 0.6
-    # the picture is taken from further back, facing the alarm
-    gap = np.array([0.8, -2.88]) - sim.pos
-    assert 0.6 < np.linalg.norm(gap) < 1.4
-    off = np.degrees(np.arctan2(gap[1], gap[0]) - robot.heading)
-    assert abs((off + 180) % 360 - 180) < 50
+
+
+@pytest.mark.parametrize("sound", ["fire_alarm", "burst_pipe", "slow_leak", "crying_baby"])
+def test_looks_at_the_sound_and_does_not_circle_it(monkeypatch, sound):
+    sim, robot, rep = run_once(monkeypatch, sound=sound)
+    src = np.asarray(robot._home.source)
+    pos, yaw = sim.frames[-1]
+    gap = src - np.asarray(pos)
+    off = np.degrees(np.arctan2(gap[1], gap[0]) - yaw)
+    assert abs((off + 180) % 360 - 180) < 25, (sound, off)  # the camera sees about 62 degrees to each side
+    assert 0.6 < np.linalg.norm(gap) < 1.8
+    close = [t for t in rep.track if t["kind"] != "via" and np.hypot(t["x"] - src[0], t["y"] - src[1]) < 0.8]
+    assert len(close) <= 4, (sound, len(close))
 
 
 def test_waits_for_a_real_position_when_the_sim_just_started(monkeypatch):
     sim, robot, rep = run_once(monkeypatch, empty_poses=3)
     assert np.linalg.norm(np.asarray(rep.start) - np.array([-2.0, 0.0])) < 0.05
-    assert np.linalg.norm(np.asarray(rep.end) - np.array([2.0, 0.0])) < 0.6
+    assert np.linalg.norm(np.asarray(rep.end) - np.array([2.0, 0.0])) < 0.95
     assert rep.label not in ("Chewing, mastication", "Unclear sound")
 
 
@@ -163,3 +180,13 @@ def test_says_it_is_not_sure_instead_of_naming_a_guess():
 
     r = Report(heard=[{"name": "Chewing, mastication", "score": 0.059}, {"name": "Liquid", "score": 0.049}])
     assert r.label == "Unclear sound" and "Chewing" not in r.headline
+
+
+@pytest.mark.parametrize("start", [(1.36, 0.81), (0.8, -1.48)])  # where an earlier run ended
+def test_shows_the_crib_from_its_long_side(monkeypatch, start):
+    """From beside its short end the crib is a blank panel, so the picture is taken from the doorway side."""
+    sim, robot, rep = run_once(monkeypatch, sound="crying_baby", start=start)
+    at, yaw = sim.frames[-1]
+    gap = np.array([0.55, 2.55]) - at
+    assert abs((np.degrees(np.arctan2(gap[1], gap[0]) - yaw) + 180) % 360 - 180) < 25
+    assert robot.plan.broad_side(at, (0.55, 2.55)) > 25

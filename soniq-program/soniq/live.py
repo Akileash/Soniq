@@ -71,6 +71,11 @@ class Watched:
                 self.hub.heard_level(level_db(x))
                 return x
             return listen_array
+        if name == "turn_to" and hasattr(self.robot, "turn_to"):
+            def turn_to(point):
+                self._check()
+                return self.robot.turn_to(point)
+            return turn_to
         if name in ("heading", "array_ok"):
             return getattr(self.robot, name)
         raise AttributeError(name)

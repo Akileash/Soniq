@@ -1,4 +1,4 @@
-"""The floor plan: where Soniq may drive. Used only to avoid bumping into things, never to find the sound."""
+"""The floor plan: where Soniq may drive. Used to avoid bumping into things and to pick a clear spot for the picture, never to find the sound."""
 from __future__ import annotations
 
 import json
@@ -17,6 +17,7 @@ class FloorPlan:
     radius: float = 0.2
     start: tuple[float, float] = (0.0, 0.0)
     z: float = 0.06
+    doorways: dict[str, tuple[float, float]] = field(default_factory=dict)  # middle of each open doorway
     refused: list = field(default_factory=list)  # spots the sim wouldn't drive to this run
 
     @classmethod
@@ -31,7 +32,40 @@ class FloorPlan:
             radius=r.get("radius", 0.2),
             start=tuple(r.get("start", (0.0, 0.0))),
             z=r.get("z", 0.06),
+            doorways={k: tuple(v) for k, v in d.get("doorways", {}).items()},
         )
+
+    def door_between(self, a, b) -> bool:
+        """Does the way from a to b lead through an open doorway (a itself more than 25 cm outside it)?"""
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        u = (b - a) / max(1e-6, float(np.linalg.norm(b - a)))
+        for d in self.doorways.values():
+            r = np.asarray(d, float) - a
+            along = float(np.dot(r, u))
+            if 0.25 < along < np.linalg.norm(b - a) and np.linalg.norm(r - along * u) < 0.45:
+                return True
+        return False
+
+    def broad_side(self, view, src) -> float | None:
+        """If the sound comes from a piece of furniture (within 20 cm of it), how many degrees of the camera view its
+        long side fills. End-on, a crib is only a blank panel. None when the sound isn't at any furniture."""
+        for name, (x0, y0, x1, y1) in self.obstacles.items():
+            if name in self.walls or np.hypot(max(x0 - src[0], 0, src[0] - x1), max(y0 - src[1], 0, src[1] - y1)) > 0.2:
+                continue
+            if x1 - x0 >= y1 - y0:
+                side = y0 if view[1] < y0 else y1 if view[1] > y1 else None
+                ends = [(x0, side), (x1, side)]
+            else:
+                side = x0 if view[0] < x0 else x1 if view[0] > x1 else None
+                ends = [(side, y0), (side, y1)]
+            if side is None:
+                return 0.0
+            a, c = (np.arctan2(q[1] - view[1], q[0] - view[0]) for q in ends)
+            return float(abs(np.degrees((a - c + np.pi) % (2 * np.pi) - np.pi)))
+        return None
+
+    def at_doorway(self, p, within: float = 0.4) -> bool:
+        return any(np.hypot(p[0] - x, p[1] - y) < within for x, y in self.doorways.values())
 
     def clearance(self, p) -> float:
         """Distance from point p to the nearest obstacle or outer wall (raw metres). Corners count like

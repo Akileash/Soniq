@@ -16,16 +16,16 @@ It isn't trained on a list of sounds. A smoke alarm, a leak and a crying baby al
 |---|---|---|
 | 1 | **Hear** | Learns how loud the room is, then reacts to anything 10 dB louder |
 | 2 | **Find the direction** | Runs SRP-PHAT on the 16-mic array: the phase-only cross-correlation of all 120 mic pairs, scanned over 360 degrees, using the real mic layout of the Cyberwave mic-array twin |
-| 3 | **Follow** | Heads where the sound comes from, around furniture, with big steps while it's far and smaller ones as it gets loud. If the direction is unclear it probes for the louder side. It stops when the direction swings round (it has passed the sound) and it's no longer getting louder |
+| 3 | **Follow** | Heads where the sound comes from, around furniture, with big steps while it's far and smaller ones as it gets loud. If the direction is unclear it probes for the louder side. It stops once the directions cross less than 0.8 m away and it's getting louder the way it should near a source. If they don't cross clearly, it stops when the direction swings round and it's no longer getting louder |
 | 4 | **Name** | Asks YAMNet, Google's open sound model (521 everyday sounds), what it's hearing, using the clips from the loudest spots |
-| 5 | **Look** | Grabs the front camera frame and asks a vision model an open question about it |
+| 5 | **Look** | Turns to face the sound, from about 1 m away (1.4 m for alarms, which hang high on a wall) and on the long side of any furniture the sound is in, takes one picture with the front camera and asks a vision model an open question about it |
 | 6 | **Report** | Pops up on your phone with the picture, posts an alert in Cyberwave, and saves the run |
 
-The floor plan is only used to avoid bumping into things. Soniq is never told which sound is playing or where.
+The floor plan is only used to avoid bumping into things and to pick a clear spot for the picture. Soniq is never told which sound is playing or where.
 
 In the phone app you can watch it decide: the direction it hears shows on the camera view and on a small radar, and each stop gets a line like "Heard it 34° left, 94% sure · sounds like crying, sobbing".
 
-**Sound map.** As it goes, Soniq draws its own map from what it heard: a dot for each stop (darker is louder), a line for the direction the array heard, and a ring where those lines cross. That crossing is a least-squares triangulation from its own measurements. For the baby, the lines cross at the bedroom doorway, which is where the cry comes out. The map doesn't show walls: Soniq has no camera or lidar mapping, and it drives around furniture using the scene's layout.
+**Sound map.** As it goes, Soniq draws its own map from what it heard: a dot for each stop (darker is louder), a line for the direction the array heard, and a ring where those lines cross. That crossing is a least-squares triangulation from its own measurements. For the baby, the lines first cross at the bedroom doorway, which is where the cry comes out; once Soniq is through the door, it only counts what it hears inside. The map doesn't show walls: Soniq has no camera or lidar mapping, and it drives around furniture using the scene's layout.
 
 ## Run it on your computer
 
@@ -79,16 +79,16 @@ The leak, pipe and baby are recorded, public-domain (CC0) sounds. The fire alarm
 
 ## Results so far
 
-Offline test home (synthetic acoustics), 8 runs per sound, Dec 22 2026. "Found" means it stopped within 0.3 m of the closest spot the rover can reach (the baby is inside a crib and the leak inside a cabinet, so it can't touch either). Raw numbers: `docs/offline-benchmark-direction.json` and `docs/offline-benchmark-loudness.json`, made by `scripts/benchmark.py`.
+Offline test home (synthetic acoustics), 8 runs per sound, Dec 23 2026. "Found" means it stopped within 0.8 m of the sound with no wall in between. "Aimed" means the camera then faced within 25° of the sound from under 1.8 m, with no wall in between. Raw numbers: `docs/offline-benchmark-direction.json` and `docs/offline-benchmark-loudness.json`, made by `scripts/benchmark.py`.
 
-| Sound | Direction + loudness: found | Median trip | Loudness only: found | Median trip |
-|---|---|---|---|---|
-| Fire alarm | 8 of 8 | 12 stops, 6.5 m | 8 of 8 | 37 stops, 12.7 m |
-| Burst pipe | 8 of 8 | 13 stops, 7.5 m | 8 of 8 | 63 stops, 27.0 m |
-| Slow leak | 8 of 8 | 10.5 stops, 5.7 m | 7 of 8 | 91 stops, 35.0 m |
-| Crying baby | 8 of 8 | 5 stops, 4.3 m | 6 of 8 | 46 stops, 16.5 m |
+| Sound | Direction + loudness: found | Aimed | Median trip | Loudness only: found | Aimed | Median trip |
+|---|---|---|---|---|---|---|
+| Fire alarm | 8 of 8 | 8 of 8 | 4 stops, 3.6 m | 8 of 8 | 8 of 8 | 24 stops, 9.1 m |
+| Burst pipe | 8 of 8 | 8 of 8 | 6 stops, 5.4 m | 8 of 8 | 8 of 8 | 34 stops, 20.1 m |
+| Slow leak | 8 of 8 | 8 of 8 | 5 stops, 4.0 m | 8 of 8 | 8 of 8 | 58 stops, 26.9 m |
+| Crying baby | 8 of 8 | 8 of 8 | 7 stops, 4.5 m | 4 of 8 | 0 of 8 | 46 stops, 16.6 m |
 
-Hearing the direction cuts the stops to between a tenth and a third, and the distance driven to about half or less. It also gets the baby through the doorway every time. With direction finding, YAMNet gave the same label on every run of a sound: Smoke detector for the alarm, Drip for the leak and the burst pipe, Baby cry for the baby.
+Hearing the direction cuts the stops to about a sixth or less, and the distance driven to 40% or less. It also gets the baby through the doorway every time. With direction finding, YAMNet gave the same label on every run of a sound: Smoke detector for the alarm, Drip for the leak and the burst pipe, Baby cry for the baby.
 
 ## What's real and what isn't
 

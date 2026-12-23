@@ -42,6 +42,9 @@ NAME_S = 10.0  # seconds it listens before naming; 4 s of a dripping leak can ho
 UNSURE = "Unclear sound"
 
 
+HIGH_UP = ("alarm", "smoke", "siren", "bell", "buzzer")  # YAMNet names of things that hang on a wall or ceiling
+
+
 @dataclass
 class Report:
     heard: list[dict] = field(default_factory=list)       # top labels at the loudest spot
@@ -122,7 +125,7 @@ class Brain:
 
     def hear(self):
         """Loudness and direction at one stop (16-mic array, SRP-PHAT)."""
-        from .array import srp_phat, triangulate
+        from .array import srp_phat
 
         x = self.robot.listen_array(self.clip_s)
         heading = float(getattr(self.robot, "heading", 0.0) or 0.0)
@@ -134,27 +137,73 @@ class Brain:
         self.loudest = sorted(self.loudest + [(lv, x[0])], key=lambda t: t[0], reverse=True)[:2]
         self.stops.append({"x": round(float(pos[0]), 2), "y": round(float(pos[1]), 2), "db": round(lv, 1),
                            "bearing": round(b.deg, 1), "confidence": round(b.confidence, 2)})
-        est = triangulate(self.stops)
+        est = self._where(self.stops)
         self.phase("following", estimate=est, step={"n": self.steps_heard, "heading": round(float(np.degrees(heading)) % 360, 1), "top": top,"x": round(float(pos[0]), 2), "y": round(float(pos[1]), 2), "db": round(lv, 1),
                                       "bearing": round(b.deg, 1), "confidence": round(b.confidence, 2),
                                       "power": [round(float(v), 2) for v in b.power[::10]]})
         return lv, b
 
-    def _step_back(self, rep: Report, far: float = 0.9, run_up: float = 0.35) -> None:
+    def _where(self, stops: list[dict]):
+        """Where the heard directions cross. Heard from outside a room, every direction points at its doorway, so
+        once the rover has gone through one, only what it heard from there on counts."""
+        from .array import triangulate
+
+        def through_door(s) -> bool:
+            u = np.array([np.cos(np.radians(s["bearing"])), np.sin(np.radians(s["bearing"]))])
+            for d in self.plan.doorways.values():
+                r = np.asarray(d, float) - [s["x"], s["y"]]
+                if np.dot(r, u) > 0.1 and np.linalg.norm(r - np.dot(r, u) * u) < 0.4:
+                    return True
+            return False
+
+        heard = [s for s in stops if s.get("bearing") is not None]
+        if any(self.plan.at_doorway((s["x"], s["y"])) for s in heard):
+            inside = [s for s in heard if not through_door(s)]
+            if heard[-1] in inside:
+                heard = inside
+        return triangulate(heard)
+
+    def _step_back(self, rep: Report, far: float = 0.95, high_up: float = 1.4, run_up: float = 0.35) -> None:
         """At the loudest spot the rover can be 30 cm from a wall and facing along it. Back off to about
         `far` metres and drive the last bit toward the sound, so it ends up facing it."""
+        if any(w in rep.label.lower() for w in HIGH_UP):
+            far = high_up  # alarms hang on a wall: from close by, the rover's own microphone housing hides them
         end = np.asarray(rep.end, float)
         src = end
         if rep.estimate and np.hypot(rep.estimate["x"] - end[0], rep.estimate["y"] - end[1]) < 1.0:
             src = np.array([rep.estimate["x"], rep.estimate["y"]])
         best, here = None, np.asarray(self.robot.position(), float)
-        for a in np.radians(range(0, 360, 15)):
-            view = src + far * np.array([np.cos(a), np.sin(a)])
+        turn = getattr(self.robot, "turn_to", None)
+        last = [s for s in rep.track if s.get("bearing") is not None]
+        if last and src is not end and np.linalg.norm(src - here) < 0.5:
+            # crossings this close are good for direction, poor for distance: look at least 60 cm that way
+            th = np.radians(last[-1]["bearing"])
+            src = here + 0.6 * np.array([np.cos(th), np.sin(th)])
+        if turn and self.plan.at_doorway(here):  # looking in from a doorway: face the way the sound comes from
+            heard = [s for s in rep.track if s.get("bearing") is not None and np.hypot(s["x"] - here[0], s["y"] - here[1]) < 0.3]
+            if heard:
+                th = np.radians(heard[-1]["bearing"])
+                off = turn(tuple(here + np.array([np.cos(th), np.sin(th)])))
+                rep.looked_from = (round(float(self.robot.position()[0]), 3), round(float(self.robot.position()[1]), 3))
+                self.log(f"looking in from the doorway ({off:.0f} degrees off)")
+                return
+        if turn and src is not end:
+            away = float(np.linalg.norm(src - here))
+            broad = self.plan.broad_side(here, src)
+            if far - 0.15 <= away <= far + 0.25 and (broad is None or broad >= 25) and not self.plan.walls_crossed(here, src):  # already a good view: just face it
+                off = turn(tuple(src))
+                rep.looked_from = (round(float(self.robot.position()[0]), 3), round(float(self.robot.position()[1]), 3))
+                self.log(f"facing the sound from {away:.1f} m ({off:.0f} degrees off)")
+                return
+        for a, r in ((np.radians(a), far + r) for a in range(0, 360, 15) for r in (0.0, 0.15)):
+            view = src + r * np.array([np.cos(a), np.sin(a)])
             if not self.plan.free(view) or self.plan.walls_crossed(view, src):
                 continue
-            for off in (0, 20, -20, 40, -40):  # the camera sees about 60 degrees to each side
+            if turn and self.plan.door_between(view, src):
+                continue  # from the doorway is fine, from outside it the door frame hides too much
+            for off in ((0,) if turn else (0, 20, -20, 40, -40)):  # the camera sees about 60 degrees to each side
                 b = a + np.radians(off)
-                begin = view + run_up * np.array([np.cos(b), np.sin(b)])
+                begin = view + (0 if turn else run_up) * np.array([np.cos(b), np.sin(b)])
                 if not self.plan.segment_free(begin, view):
                     continue
                 route = self.plan.plan(tuple(here), tuple(begin))
@@ -162,13 +211,20 @@ class Brain:
                     continue
                 pts = np.vstack([here, np.asarray(route, float)])
                 cost = float(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum()) + abs(off) / 40 - min(self.plan.clearance(view), 0.8)
+                cost -= min(self.plan.broad_side(view, src) or 0.0, 40.0) / 20  # show the furniture's long side, not its end
                 if best is None or cost < best[0]:
                     best = (cost, route[:-1] + [tuple(begin), tuple(view)])
                 break
         if best is None:
+            if turn:
+                off = turn(tuple(src))
+                rep.looked_from = (round(float(here[0]), 3), round(float(here[1]), 3))
+                self.log(f"no room to step back: facing the sound from here ({off:.0f} degrees off)")
             return
         for p in best[1]:
             self.robot.go(p)
+        if turn:
+            turn(tuple(src))
         p = self.robot.position()
         rep.looked_from = (round(float(p[0]), 3), round(float(p[1]), 3))
         self.log(f"stepped back to ({p[0]:.2f}, {p[1]:.2f}) to get it in view")
@@ -212,9 +268,8 @@ class Brain:
         self.phase("following")
         if self.use_array:
             arr = {k: v for k, v in moves.items() if k in ("window", "patience")}
-            from .array import triangulate
             search = BearingSearch(self.plan, go=self.robot.go, listen=self.listen_level, hear=self.hear,
-                                   where=lambda: triangulate(self.stops), **arr)
+                                   where=lambda: self._where(self.stops), **arr)
             self.log("hearing direction with the 16-mic array (SRP-PHAT)")
         else:
             search = LoudnessSearch(self.plan, go=self.robot.go, listen=self.listen_level, **moves)
@@ -225,8 +280,7 @@ class Brain:
                       "bearing": s.bearing, "confidence": s.confidence} for s in res.track]
         rep.method = "direction (16-mic SRP-PHAT) + loudness" if self.use_array else "loudness gradient"
         if self.use_array:
-            from .array import triangulate
-            rep.estimate = triangulate([t for t in rep.track if t["kind"] != "via"])
+            rep.estimate = self._where([t for t in rep.track if t["kind"] != "via"])
         rep.moves = len(res.track) - 1
         pts = np.array([s.position for s in res.track])
         rep.metres = round(float(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum()), 2)

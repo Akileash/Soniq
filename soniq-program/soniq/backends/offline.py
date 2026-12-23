@@ -54,6 +54,11 @@ class OfflineHome:
     def position(self):
         return tuple(self.pos)
 
+    def turn_to(self, point) -> float:
+        d = np.asarray(point, float) - self.pos
+        self.heading = float(np.arctan2(d[1], d[0]))
+        return 0.0
+
     def go(self, target):
         target = np.asarray(target, float)
         if not self.plan.segment_free(self.pos, target, margin=-0.06):

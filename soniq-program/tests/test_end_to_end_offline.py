@@ -19,8 +19,8 @@ def namer():
 
 
 @pytest.mark.parametrize("sound,within_m,label", [
-    ("fire_alarm", 0.4, "Smoke detector, smoke alarm"),
-    ("burst_pipe", 0.4, None),
+    ("fire_alarm", 0.8, "Smoke detector, smoke alarm"),
+    ("burst_pipe", 0.8, None),
     ("slow_leak", 0.4, "Drip"),
 ])
 def test_finds_and_names(namer, sound, within_m, label):
@@ -28,6 +28,9 @@ def test_finds_and_names(namer, sound, within_m, label):
     rep = Brain(home, home.plan, namer=namer, log=lambda m: None).run()
     assert np.linalg.norm(np.asarray(rep.end) - home.source) < within_m
     assert rep.level_end_db > rep.level_start_db + 10
+    view = home.source - np.asarray(rep.looked_from)  # the picture is taken facing the sound, with a clear view
+    off = np.degrees(np.arctan2(view[1], view[0]) - home.heading)
+    assert abs((off + 180) % 360 - 180) < 25 and np.linalg.norm(view) < 1.8
     if label:
         assert label in [h["name"] for h in rep.heard]
 
@@ -51,7 +54,8 @@ def test_direction_finding_goes_through_the_doorway(namer):
     rep = Brain(home, home.plan, namer=namer, log=lambda m: None).run()
     assert rep.method.startswith("direction")
     reach = np.linalg.norm(np.asarray(home.plan.nearest_free(tuple(home.source))) - home.source)
-    assert np.linalg.norm(np.asarray(rep.end) - home.source) < reach + 0.3
+    assert np.linalg.norm(np.asarray(rep.end) - home.source) < reach + 0.35
+    assert not home.plan.walls_crossed(rep.end, home.source)
     stops = [t for t in rep.track if t["kind"] != "via"]
     assert len(stops) < 25
     assert all(t["bearing"] is not None for t in stops)
