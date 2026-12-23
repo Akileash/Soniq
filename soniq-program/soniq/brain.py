@@ -37,6 +37,11 @@ GENERIC = {"Beep, bleep", "Sound effect", "Animal", "Domestic animals, pets", "M
            "White noise", "Crying, sobbing", "Water", "Liquid", "Alarm", "Inside, small room"}
 
 
+SURE = 0.10  # below this YAMNet is guessing, so Soniq says it isn't sure instead of naming the guess
+NAME_S = 10.0  # seconds it listens before naming; 4 s of a dripping leak can hold only two or three drips
+UNSURE = "Unclear sound"
+
+
 @dataclass
 class Report:
     heard: list[dict] = field(default_factory=list)       # top labels at the loudest spot
@@ -63,6 +68,8 @@ class Report:
         if not self.heard:
             return ""
         top = self.heard[0]
+        if top["score"] < SURE:
+            return UNSURE
         for h in self.heard:
             if h["name"] not in GENERIC and h["score"] >= 0.5 * top["score"]:
                 return h["name"]
@@ -70,6 +77,8 @@ class Report:
 
     @property
     def headline(self) -> str:
+        if self.label == UNSURE:
+            return "Soniq heard something but isn't sure what"
         return f"Soniq heard: {self.label}" if self.heard else "Soniq heard a sound"
 
     def text(self) -> str:
@@ -228,7 +237,7 @@ class Brain:
         self.log(f"followed it {rep.metres} m in {rep.moves} moves · {rep.level_end_db - rep.level_start_db:+.1f} dB · {res.stopped_because}")
         # 4. name it where it is loudest
         self.phase("naming")
-        final = self.robot.listen(self.clip_s)
+        final = self.robot.listen(max(self.clip_s, NAME_S))
         # name it from the last clip plus the two loudest clips heard on the way (one clip can mislead)
         rep.heard = self._names(np.concatenate([final] + [c for _, c in self.loudest]))
         self.log("sounds like: " + ", ".join(f"{h['name']} {h['score']:.2f}" for h in rep.heard))

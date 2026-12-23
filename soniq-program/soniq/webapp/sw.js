@@ -1,6 +1,6 @@
 // Soniq service worker: keeps the app shell for a fast start and shows alerts.
 // Browsers only run it on https or localhost; on a plain Wi-Fi address the app works without it.
-const SHELL = "soniq-shell-v2";
+const SHELL = "soniq-shell-v3";
 const FILES = ["/", "/app.css", "/app.js", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {

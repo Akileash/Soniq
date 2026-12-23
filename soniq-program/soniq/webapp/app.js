@@ -23,6 +23,7 @@
   const SOUND_ICON = { slow_leak: "i-drop", burst_pipe: "i-drops", fire_alarm: "i-bell", crying_baby: "i-baby" };
 
   let s = null, online = false, seenRun = undefined, asked = null;
+  let all = null; // every saved report, read when the history opens
   let lastFrame = null, busyPost = false, notice = null;
 
   const fmtTime = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -312,9 +313,9 @@
   }
 
   function renderRuns() {
-    const list = $("list"), hist = s.history || [];
+    const list = $("list"), hist = all && all.length >= (s.history || []).length ? all : s.history || [];
     const key = hist.map((h) => h.id + h.picture).join("|");
-    setText($("runcount"), hist.length ? hist.length + " saved" : "");
+    setText($("runcount"), hist.length ? plural(hist.length, "report") + " · tap one to open it" : "");
     if (list.dataset.k === key) return;
     list.dataset.k = key;
     list.innerHTML = "";
@@ -323,7 +324,7 @@
       p.textContent = "No runs yet. Your first one shows up here.";
       list.append(p); return;
     }
-    for (const h of hist.slice(0, 8)) {
+    for (const h of hist) {
       const b = document.createElement("button");
       b.type = "button"; b.className = "run";
       const th = document.createElement("span"); th.className = "thumb";
@@ -337,6 +338,10 @@
       const t3 = document.createElement("span"); t3.className = "t3 num";
       t3.textContent = `${signed(h.gain_db)} dB · ${Number(h.metres).toFixed(1)} m · ${plural(h.moves, "move")}` + (h.synthetic ? " · synthetic hearing" : "");
       tx.append(t1, t2, t3);
+      if (h.stopped_because) {
+        const t4 = document.createElement("span"); t4.className = "t2 why";
+        t4.textContent = "Stopped: " + h.stopped_because; tx.append(t4);
+      }
       b.append(th, tx);
       b.insertAdjacentHTML("beforeend", icon("i-chev"));
       b.onclick = () => openRun(h);
@@ -388,7 +393,7 @@
   }
   $("f-ok").onclick = () => { $("found").hidden = true; };
   $("found").addEventListener("click", (e) => { if (e.target.id === "found") $("found").hidden = true; });
-  document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (!$("found").hidden) $("found").hidden = true; else if (!$("menu").hidden) openMenu(false); });
+  document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (!$("found").hidden) $("found").hidden = true; else if (!$("histsheet").hidden) openHist(false); else if (!$("menu").hidden) openMenu(false); });
 
   async function notify(title, body) {
     if (!("Notification" in window) || Notification.permission !== "granted" || document.visibilityState === "visible" && document.hasFocus()) return;
@@ -435,6 +440,17 @@
     const item = (s.history || []).find((h) => h.id === s.run_id);
     showFound({ rep: s.report, id: s.run_id, picture: item ? item.picture : false, fresh: false, sound: s.sound, when: item ? whenOf(item) : Date.now() });
   };
+
+  async function openHist(open) {
+    $("histsheet").hidden = !open;
+    $("hist").setAttribute("aria-expanded", String(open));
+    (open ? $("histx") : $("hist")).focus({ preventScroll: true });
+    if (!open) return;
+    try { all = await (await fetch("/api/history", { cache: "no-store" })).json(); if (s) renderRuns(); } catch (e) { /* keeps the recent ones */ }
+  }
+  $("hist").onclick = () => openHist(true);
+  $("histx").onclick = () => openHist(false);
+  $("histsheet").addEventListener("click", (e) => { if (e.target.id === "histsheet") openHist(false); });
 
   function openMenu(open) {
     $("menu").hidden = !open;

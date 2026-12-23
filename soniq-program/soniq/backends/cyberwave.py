@@ -43,7 +43,7 @@ class CyberwaveRobot:
         self.heading = 0.0
         self._pose_seen = False
         self._pos = tuple(plan.start)
-        live = self._read_position(timeout=8.0)
+        live = self._first_position()
         if live is None:
             raise RuntimeError("No live position from the rover. Start the simulation in Cyberwave, "
                                "Soniq goes by itself once it's running.")
@@ -170,12 +170,26 @@ class CyberwaveRobot:
             pass
         return None
 
+    def _first_position(self, wait_s: float = 25.0):
+        """Where the rover is when a run starts. Just after the sim comes up, the pose stream can still hold an
+        empty (0, 0) pose, so wait for a real one that two readings in a row agree on."""
+        deadline, last = time.time() + wait_s, None
+        while time.time() < deadline:
+            now = self._read_position(timeout=2.0)
+            if now is not None and last is not None and np.linalg.norm(np.asarray(now) - np.asarray(last)) < 0.02:
+                return now
+            last = now
+            time.sleep(self.settle_s)
+        return None
+
     def _read_position(self, timeout: float = 2.0):
         """The rover's live position from the sim (pose stream). The twin's saved pose is the editor's
         start pose, so it is not used here."""
         try:
             t = self.rover.pose.get(timeout=timeout).translation_dict()
             if t and t.get("x") is not None and t.get("y") is not None:
+                if abs(float(t["x"])) < 1e-3 and abs(float(t["y"])) < 1e-3:
+                    return None  # an empty pose: the sim hasn't sent the real one yet
                 if not self._pose_seen:
                     self.log("reading the rover's live position from the sim")
                     self._pose_seen = True

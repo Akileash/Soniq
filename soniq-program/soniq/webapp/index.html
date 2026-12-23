@@ -44,6 +44,7 @@
       <h1>Soniq</h1>
     </div>
     <span class="pill" id="pill"><i></i><span id="pilltx">Connecting</span></span>
+    <button class="gear" id="hist" type="button" aria-label="Past reports" aria-haspopup="dialog" aria-expanded="false"><svg class="ic"><use href="#i-history"/></svg></button>
     <button class="gear" id="gear" type="button" aria-label="Settings" aria-haspopup="dialog" aria-expanded="false"><svg class="ic"><use href="#i-gear"/></svg></button>
   </header>
 
@@ -121,10 +122,6 @@
     <blockquote id="saytx">No picture yet.</blockquote>
     <p class="note" id="saynote"></p>
   </section>
-  <section class="runs" aria-label="Recent runs">
-    <div class="row"><span class="sec"><svg class="ic"><use href="#i-history"/></svg>Recent runs</span><span class="note" id="runcount"></span></div>
-    <div class="list" id="list"></div>
-  </section>
 
     <footer class="foot">
       <div class="tools">
@@ -135,6 +132,16 @@
       <p id="source"></p>
       <p id="install" hidden></p>
     </footer>
+  </div>
+</div>
+
+<div class="sheet menu" id="histsheet" role="dialog" aria-modal="true" aria-label="Past reports" hidden>
+  <div class="card">
+    <div class="menutop">
+      <div><h3>Past reports</h3><span class="when" id="runcount"></span></div>
+      <button class="gear" id="histx" type="button" aria-label="Close past reports"><svg class="ic"><use href="#i-x"/></svg></button>
+    </div>
+    <section class="runs"><div class="list" id="list"></div></section>
   </div>
 </div>
 

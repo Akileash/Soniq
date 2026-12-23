@@ -20,10 +20,11 @@ class FakeSim:
     """Behaves like the real sim did on Dec 23 2026: it stops 12 cm short of every goal, and it refuses a goal
     within 30 cm of anything (footprint only, whatever the height) with an answer that has no action id."""
 
-    def __init__(self, start, drop_ack_every=0, alert_fails=False, hidden=()):
+    def __init__(self, start, drop_ack_every=0, alert_fails=False, hidden=(), empty_poses=0):
         self.plan, self.hidden, self.refusals = FloorPlan.load(SCENE), list(hidden), 0
         self.pos = np.asarray(start, float)
         self.drives, self.alerts, self.runs = 0, [], []
+        self.empty_poses = empty_poses
         self.drop_ack_every, self.alert_fails = drop_ack_every, alert_fails
 
 
@@ -32,6 +33,9 @@ def fake_sdk(sim: FakeSim):
         def get(self, timeout=3.0):
             if sim.mode != "simulation":  # like the real SDK: no sim data in live mode
                 return types.SimpleNamespace(translation_dict=lambda: None)
+            if sim.empty_poses > 0:  # seen Dec 23 2026: a sim that just came up first says (0, 0)
+                sim.empty_poses -= 1
+                return types.SimpleNamespace(translation_dict=lambda: {"x": 0.0, "y": 0.0, "z": 0.0}, orientation_dict=lambda: None)
             return types.SimpleNamespace(translation_dict=lambda: {"x": float(sim.pos[0]), "y": float(sim.pos[1]), "z": 0.06},
                                          orientation_dict=lambda: None)
 
@@ -145,3 +149,17 @@ def test_plan_keeps_the_sims_safety_gap(monkeypatch):
     assert 0.6 < np.linalg.norm(gap) < 1.4
     off = np.degrees(np.arctan2(gap[1], gap[0]) - robot.heading)
     assert abs((off + 180) % 360 - 180) < 50
+
+
+def test_waits_for_a_real_position_when_the_sim_just_started(monkeypatch):
+    sim, robot, rep = run_once(monkeypatch, empty_poses=3)
+    assert np.linalg.norm(np.asarray(rep.start) - np.array([-2.0, 0.0])) < 0.05
+    assert np.linalg.norm(np.asarray(rep.end) - np.array([2.0, 0.0])) < 0.6
+    assert rep.label not in ("Chewing, mastication", "Unclear sound")
+
+
+def test_says_it_is_not_sure_instead_of_naming_a_guess():
+    from soniq.brain import Report
+
+    r = Report(heard=[{"name": "Chewing, mastication", "score": 0.059}, {"name": "Liquid", "score": 0.049}])
+    assert r.label == "Unclear sound" and "Chewing" not in r.headline
