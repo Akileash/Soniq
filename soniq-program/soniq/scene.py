@@ -64,6 +64,21 @@ class FloorPlan:
             return float(abs(np.degrees((a - c + np.pi) % (2 * np.pi) - np.pi)))
         return None
 
+    def span(self, view, src):
+        """Which part of the view the furniture the sound comes from takes up, as (from, to) in radians left of the
+        direction to `src`. None when the sound isn't at any furniture, or the view is over it."""
+        view, src = np.asarray(view, float), np.asarray(src, float)
+        for name, (x0, y0, x1, y1) in self.obstacles.items():
+            if name in self.walls or np.hypot(max(x0 - src[0], 0, src[0] - x1), max(y0 - src[1], 0, src[1] - y1)) > 0.2:
+                continue
+            if x0 < view[0] < x1 and y0 < view[1] < y1:
+                return None
+            to = src - view
+            mid = np.arctan2(to[1], to[0])
+            off = [(np.arctan2(y - view[1], x - view[0]) - mid + np.pi) % (2 * np.pi) - np.pi for x in (x0, x1) for y in (y0, y1)]
+            return float(min(off)), float(max(off))
+        return None
+
     def at_doorway(self, p, within: float = 0.4) -> bool:
         return any(np.hypot(p[0] - x, p[1] - y) < within for x, y in self.doorways.values())
 

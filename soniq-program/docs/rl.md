@@ -40,6 +40,6 @@ Training uses homes 0 to 3,999 and made-up sounds. The comparison uses homes fro
 
 Focused hearing alone doesn't explain it: on 150 of those homes the plain rules found 99, the rules with focused hearing 102 and the learned planner 141.
 
-In the Cyberwave sim, the rover has driven two of its routes as fixed paths, in a separate test scene. The whole program with `SONIQ_PLANNER=rl` hasn't been run there yet.
+In the Cyberwave sim, the whole program with `SONIQ_PLANNER=rl` reached all four sounds, one run each (Dec 24 2026).
 
 One end-to-end test (`slow_leak`) wants the rover within 0.40 m. With `SONIQ_PLANNER=rl` it stops at 0.41 m, so that test only passes with the rules.

@@ -17,6 +17,7 @@ import numpy as np
 
 STANDS_OUT = 30.0  # colour difference (CIE Lab, lightness counted 35%) between a spot and the ring around it
 CLOSE_UP = 45.0    # how wide the close-up is when something stands out
+ON_FLOOR = 95.0    # and when it's on the floor: a spill spreads out, and where it comes from is next to it
 WIDE = 90.0        # and when nothing does
 _AZ = np.arange(-45, 46)
 _EL = np.arange(46, -41, -1)
@@ -116,6 +117,13 @@ def find(img: np.ndarray, *, pan: float, tilt: float, fov: float, azimuth: float
             best_score = float(score[i, j])
             best = Spot(float(azimuth + _AZ[cx[j]]), float(_EL[cy[i]]), max(CLOSE_UP, 4.0 * size), float(diff[i, j]))
     return best or Spot(float(azimuth), 0.5 * height + 8.0, WIDE)
+
+
+def framed(spot: Spot) -> Spot:
+    """What to show around `spot`: something on the floor gets a wider view that reaches a little higher."""
+    if spot.stands_out and spot.elevation < -5:
+        return Spot(spot.azimuth, spot.elevation + 7.0, max(spot.view, ON_FLOOR), spot.contrast)
+    return spot
 
 
 def close_up(img: np.ndarray, spot: Spot, *, pan: float, tilt: float, fov: float, size=(640, 480)) -> bytes:

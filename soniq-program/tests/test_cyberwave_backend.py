@@ -21,13 +21,14 @@ class FakeSim:
     within 30 cm of anything (footprint only, whatever the height) with an answer that has no action id."""
 
     def __init__(self, start, drop_ack_every=0, alert_fails=False, hidden=(), empty_poses=0,
-                 thing=None, mount="works", loading=0, says="A wet floor under an open sink cabinet, about half a metre ahead."):
+                 thing=None, mount="works", loading=0, model="works", says="A wet floor under an open sink cabinet, about half a metre ahead."):
         self.plan, self.hidden, self.refusals = FloorPlan.load(SCENE), list(hidden), 0
         self.pos, self.yaw, self.frames = np.asarray(start, float), 0.0, []
         self.drives, self.alerts, self.runs = 0, [], []
         self.empty_poses = empty_poses
         self.thing, self.mount, self.aim, self.aims = thing, mount, (0.0, 0.0), []  # (x, y, height, colour) to photograph
         self.loading, self.loading_answers, self.says = loading, 0, says  # drives it turns down while it is still loading
+        self.model, self.asked = model, []  # what the camera model was sent: (picture, prompt)
         self.drop_ack_every, self.alert_fails = drop_ack_every, alert_fails
 
 
@@ -128,6 +129,16 @@ def fake_sdk(sim: FakeSim):
         def refresh(self):
             return self
 
+    class Model:
+        def __init__(self, slug):
+            assert slug == "openai/models/gpt-54-nano"
+
+        def run(self, *, image, prompt, structured_task):
+            sim.asked.append((image, prompt))
+            if sim.model == "error":
+                raise RuntimeError("model unavailable")
+            return types.SimpleNamespace(status="completed", output=sim.says if sim.model == "works" else None)
+
     class Workflow:
         def trigger(self, params=None):
             sim.runs.append(params)
@@ -146,6 +157,7 @@ def fake_sdk(sim: FakeSim):
             self.api = types.SimpleNamespace(src_app_api_workflows_get_workflow_execution=lambda wf, run:
                                              types.SimpleNamespace(node_executions=steps))
             self.workflows = types.SimpleNamespace(get=lambda slug: Workflow())
+            self.models = types.SimpleNamespace(playground=lambda slug: Model(slug))
 
         def twin(self, twin_id=None, environment_id=None):
             return Twin()
@@ -176,7 +188,7 @@ def test_full_run_on_stand_in_sdk(monkeypatch):
     assert rep.camera and "sink" in rep.camera
     assert robot.last_picture == b"\xff\xd8fakejpeg"
     assert sim.alerts and sim.alerts[0][1]["alert_type"] == "soniq_report"
-    assert sim.runs and "prompt" in sim.runs[0]
+    assert len(sim.asked) == 1 and not sim.runs  # the backup workflow isn't needed
 
 
 def test_keeps_going_without_acks_or_alerts(monkeypatch):
@@ -243,20 +255,21 @@ def test_shows_the_crib_from_its_long_side(monkeypatch, start):
 RED, BLUE = (200.0, 30.0, 30.0), (40.0, 90.0, 210.0)
 
 
-def middle(picture):
+def middle(picture, down=0):
     from soniq import aim
     img = aim.decode(picture)
     h, w = img.shape[:2]
-    return img[h // 2 - 20:h // 2 + 20, w // 2 - 20:w // 2 + 20].mean((0, 1))
+    return img[h // 2 + down - 20:h // 2 + down + 20, w // 2 - 20:w // 2 + 20].mean((0, 1))
 
 
 @pytest.mark.parametrize("sound,thing,up", [("fire_alarm", (0.8, -2.88, 1.2, RED), True), ("slow_leak", (2.05, 0.1, 0.02, BLUE), False)])
 def test_turns_the_camera_to_what_stands_out(monkeypatch, sound, thing, up):
     """It is only told the sound's direction: the height comes from its own first look."""
     sim, robot, rep = run_once(monkeypatch, sound=sound, thing=thing)
-    assert np.abs(middle(robot.last_picture) - np.array(thing[3])).max() < 45  # the thing is in the middle of the picture
+    down = 0 if up else 36  # a spill is shown a little lower, so what it comes from fits in above it
+    assert np.abs(middle(robot.last_picture, down) - np.array(thing[3])).max() < 45  # the thing is in the middle of the picture
+    assert rep.camera_aim["view"] == (45 if up else 95)
     assert rep.camera_aim["stands_out"] and (rep.camera_aim["tilt"] > 0) == up
-    assert sim.aim_when_asked == pytest.approx((rep.camera_aim["pan"], rep.camera_aim["tilt"]), abs=1)  # still aimed for the description
     assert sim.aim == (0.0, 0.0)  # and back to straight ahead afterwards
 
 
@@ -299,10 +312,41 @@ def test_gives_up_waiting_for_a_sim_that_never_loads(monkeypatch):
 def test_the_camera_model_is_told_what_soniq_heard(monkeypatch, sound, name):
     says = "A small red box is on the wall. Nothing looks wrong or unsafe\u2014no smoke or fire."
     sim, robot, rep = run_once(monkeypatch, sound=sound, says=says)
-    assert name in sim.runs[-1]["prompt"]
+    assert name in sim.asked[-1][1]
     assert rep.camera == "A small red box is on the wall."  # no false comfort next to an alarm
 
 
-def test_says_where_the_spot_is_when_the_head_is_in_the_way(monkeypatch):
+def test_the_camera_model_gets_the_picture_that_is_in_the_alert(monkeypatch):
+    """Dec 24 2026: it was describing the workflow's own wide picture, so the words didn't fit the close-up."""
     sim, robot, rep = run_once(monkeypatch, sound="fire_alarm", thing=(0.8, -2.88, 1.2, RED))
+    assert rep.camera_aim and [p for p, _ in sim.asked] == [robot.last_picture]
+    assert "zoomed-in" in sim.asked[0][1]
+
+
+@pytest.mark.parametrize("model", ["error", "silent"])
+def test_backup_words_say_they_are_about_a_wider_view(monkeypatch, model):
+    sim, robot, rep = run_once(monkeypatch, sound="fire_alarm", thing=(0.8, -2.88, 1.2, RED), model=model)
     assert "just below the middle" in sim.runs[-1]["prompt"]
+    assert sim.aim_when_asked == pytest.approx((rep.camera_aim["pan"], rep.camera_aim["tilt"]), abs=1)  # still aimed
+    assert rep.camera.startswith("In the wider view, not this close-up: ") and "sink" in rep.camera
+    assert sim.aim == (0.0, 0.0)
+
+
+def test_backup_without_a_close_up_describes_the_same_view(monkeypatch):
+    sim, robot, rep = run_once(monkeypatch, model="error")
+    assert rep.camera_aim is None and rep.camera.startswith("A wet floor")
+
+
+@pytest.mark.parametrize("planner", ["rules", "rl"])
+def test_the_whole_crib_is_in_the_picture(monkeypatch, planner):
+    monkeypatch.setenv("SONIQ_PLANNER", planner)
+    sim, robot, rep = run_once(monkeypatch, sound="crying_baby", thing=(0.55, 2.55, 0.4, (225.0, 225.0, 220.0)))
+    at, half = rep.camera_aim["at"], rep.camera_aim["view"] / 2
+    (x, y), yaw = sim.frames[-1]
+    x0, y0, x1, y1 = robot.plan.obstacles["crib"]
+    for cx, cy, z in [(a, b, h) for a in (x0, x1) for b in (y0, y1) for h in (0.0, 0.85)]:
+        ray = np.array([cx - x, cy - y, z - 0.25])
+        c, s = np.cos(yaw), np.sin(yaw)
+        ahead, left, up = __import__("soniq.aim", fromlist=["aim"])._axes(*at) @ np.array([c * ray[0] + s * ray[1], -s * ray[0] + c * ray[1], ray[2]])
+        wide = np.tan(np.radians(half))
+        assert ahead > 0 and abs(left / ahead) < wide and abs(up / ahead) < 0.75 * wide, (cx, cy, z)

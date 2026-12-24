@@ -33,6 +33,12 @@ TILT_HIGH = 50.0
 HIGH = 25.0  # anything seen higher than this is worth looking up for
 PAN_MAX = 20.0
 
+LOOK_MODEL = "openai/models/gpt-54-nano"  # Cyberwave's catalog name for GPT-5.4 Nano
+ZOOMED = (" The picture is a zoomed-in part of the camera's view, with what Soniq turned to near the middle, "
+          "so what is near the middle matters most.")
+WIDEST = 115.0  # how wide a picture may get to fit a whole piece of furniture, in degrees
+WIDER = "In the wider view, not this close-up: "
+
 STOPS_SHORT_M = 0.11  # measured on the sim, Dec 23 2026: every drive ended 0.11 to 0.12 m before its goal
 
 
@@ -41,7 +47,7 @@ class CyberwaveRobot:
                  ears: str = "scene", scene_path: Optional[str] = None, sound: Optional[str] = None,
                  look_workflow: Optional[str] = None, mic_sensor: Optional[str] = None,
                  nav_timeout_s: float = 30.0, settle_s: float = 0.15, camera_wait_s: float = 5.0,
-                 ready_wait_s: float = 45.0, log=print):
+                 ready_wait_s: float = 45.0, look_model: Optional[str] = LOOK_MODEL, log=print):
         from cyberwave import Cyberwave  # imported here so offline use needs no SDK
 
         self.plan, self.log, self.nav_timeout_s, self.settle_s = plan, log, nav_timeout_s, settle_s
@@ -50,6 +56,7 @@ class CyberwaveRobot:
         self.rover = self.cw.twin(twin_id=rover, environment_id=environment)
         self.mic_id, self.mic_sensor = mic, mic_sensor
         self.look_workflow = look_workflow
+        self.look_model = look_model  # describes the very picture the person gets; the workflow is the backup
         self.camera_wait_s = camera_wait_s
         self.ready_wait_s = ready_wait_s  # how long to keep asking while the sim is still loading
         self.camera_aim: Optional[dict] = None  # how the last picture was aimed
@@ -307,6 +314,8 @@ class CyberwaveRobot:
         if seen is None:
             return None
         spot = aim.find(seen, pan=around[0], tilt=around[1], fov=LENS_FOV, azimuth=side, height=height)
+        if not spot.stands_out:
+            self._fit_furniture(spot, toward, side)
         there = (float(np.clip(spot.azimuth, -PAN_MAX, PAN_MAX)),
                  TILT_HIGH if spot.elevation > HIGH else float(np.clip(spot.elevation, *TILT_LOW)))
         close = self._look_that_way(seen, around, there)
@@ -317,11 +326,23 @@ class CyberwaveRobot:
         if close is None:  # that view didn't work out: use the first one
             self._turn_camera(*around)
             close, there = seen, around
+        shown = aim.framed(spot)
         self.camera_aim = {"pan": round(there[0]), "tilt": round(there[1]), "stands_out": spot.stands_out,
-                           "at": [round(spot.azimuth), round(spot.elevation)], "view": round(spot.view)}
+                           "at": [round(spot.azimuth), round(spot.elevation)], "view": round(shown.view)}
         self.log(f"camera turned to {there[0]:+.0f} left, {there[1]:+.0f} up: "
                  + ("something stands out there" if spot.stands_out else "nothing stands out, showing a wider view"))
-        return aim.close_up(close, spot, pan=there[0], tilt=there[1], fov=LENS_FOV)
+        return aim.close_up(close, shown, pan=there[0], tilt=there[1], fov=LENS_FOV)
+
+    def _fit_furniture(self, spot, toward, side: float) -> None:
+        """Nothing stands out, but the floor plan says the sound is at a piece of furniture: get all of that in."""
+        ends = self.plan.span(self._pos, toward)
+        if ends is None:
+            return
+        right, left = np.degrees(ends)
+        if left - right < 100:  # any wider and a flat picture stretches it out of shape
+            spot.azimuth = side + float(left + right) / 2
+            spot.elevation = 10.0  # from up close, furniture reaches higher than it does deep
+            spot.view = float(np.clip(left - right + 25, 106.0, WIDEST))
 
     def look(self, prompt: str, toward=None, height: float = 0.0):
         """Take the picture and ask what is there. `toward` is the point the sound comes from; `height` is roughly how
@@ -346,7 +367,7 @@ class CyberwaveRobot:
                 else:
                     picture = aimed
             self.last_picture = picture
-            return picture, self._describe(prompt + self._where_to_look(), picture)  # the workflow takes its own picture, so stay aimed for it
+            return picture, self._describe(prompt, picture)  # the backup takes its own picture, so stay aimed until it's done
         finally:
             if turned:
                 self._camera_forward()
@@ -367,23 +388,50 @@ class CyberwaveRobot:
             self.log(f"camera: couldn't turn it back ({e})")
 
     def _describe(self, prompt: str, picture) -> Optional[str]:
+        """What the camera model says about `picture`, the one that goes in the alert."""
+        if picture is None:
+            if self.look_model or self.look_workflow:
+                self.log("camera description skipped: no camera frame (is the sim running?)")
+            return None
+        said = self._ask_model(prompt + (ZOOMED if self.camera_aim else ""), picture)
+        if said is None and self.look_workflow:
+            said = self._ask_workflow(prompt + self._where_to_look())
+            if said and self.camera_aim:  # it saw the whole view, so don't pass that off as the close-up
+                said = WIDER + said
+        return said
+
+    def _ask_model(self, prompt: str, picture: bytes) -> Optional[str]:
+        """Send the model this exact picture."""
+        if not self.look_model:
+            return None
+        try:
+            answer = self.cw.models.playground(self.look_model).run(image=picture, prompt=prompt, structured_task="free")
+            out = getattr(answer, "output", None)
+            said = out.strip() if isinstance(out, str) else _first_text(out)
+            if said:
+                return said
+            self.log(f"camera description: no text from the model ({getattr(answer, 'status', 'no status')})")
+        except Exception as e:
+            self.log(f"camera description: couldn't ask the model ({e})")
+        return None
+
+    def _ask_workflow(self, prompt: str) -> Optional[str]:
+        """The backup: a Cyberwave workflow that takes its own picture through the whole lens and describes that."""
+        self.log("camera description: asking the Soniq look workflow instead")
         said = None
-        if self.look_workflow and picture is None:
-            self.log("camera description skipped: no camera frame (is the sim running?)")
-        elif self.look_workflow:
-            try:
-                wf = self.cw.workflows.get(self.look_workflow)
-                run = wf.trigger(params={"prompt": prompt})
-                t0 = time.time()
-                while not run.is_terminal and time.time() - t0 < 60:
-                    time.sleep(2); run = run.refresh()
-                if run.status in ("success", "completed"):
-                    # the run's own result stays empty: the text is in the output of the steps
-                    said = _first_text(run.result) or self._said_in_steps(run)
-                if said is None:
-                    self.log(f"camera description: workflow ended {run.status} {run.error or ''}".strip())
-            except Exception as e:
-                self.log(f"camera description failed: {e}")
+        try:
+            wf = self.cw.workflows.get(self.look_workflow)
+            run = wf.trigger(params={"prompt": prompt})
+            t0 = time.time()
+            while not run.is_terminal and time.time() - t0 < 60:
+                time.sleep(2); run = run.refresh()
+            if run.status in ("success", "completed"):
+                # the run's own result stays empty: the text is in the output of the steps
+                said = _first_text(run.result) or self._said_in_steps(run)
+            if said is None:
+                self.log(f"camera description: workflow ended {run.status} {run.error or ''}".strip())
+        except Exception as e:
+            self.log(f"camera description failed: {e}")
         return said
 
     def _said_in_steps(self, run) -> Optional[str]:
