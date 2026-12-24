@@ -21,12 +21,13 @@ class FakeSim:
     within 30 cm of anything (footprint only, whatever the height) with an answer that has no action id."""
 
     def __init__(self, start, drop_ack_every=0, alert_fails=False, hidden=(), empty_poses=0,
-                 thing=None, mount="works"):
+                 thing=None, mount="works", says="A wet floor under an open sink cabinet, about half a metre ahead."):
         self.plan, self.hidden, self.refusals = FloorPlan.load(SCENE), list(hidden), 0
         self.pos, self.yaw, self.frames = np.asarray(start, float), 0.0, []
         self.drives, self.alerts, self.runs = 0, [], []
         self.empty_poses = empty_poses
         self.thing, self.mount, self.aim, self.aims = thing, mount, (0.0, 0.0), []  # (x, y, height, colour) to photograph
+        self.says = says
         self.drop_ack_every, self.alert_fails = drop_ack_every, alert_fails
 
 
@@ -138,7 +139,7 @@ def fake_sdk(sim: FakeSim):
                      step(2, [{"data": {"metadata": {"analysis": {"result": "Waiting for the camera model."}}}}]),
                      step(3, [{"data": {"metadata": {"analysis": {
                          "prompt": "Describe what is directly ahead",
-                         "result": "A wet floor under an open sink cabinet, about half a metre ahead."}}}}])]
+                         "result": sim.says}}}}])]
             self.api = types.SimpleNamespace(src_app_api_workflows_get_workflow_execution=lambda wf, run:
                                              types.SimpleNamespace(node_executions=steps))
             self.workflows = types.SimpleNamespace(get=lambda slug: Workflow())
@@ -277,3 +278,16 @@ def test_the_picture_itself_shows_whether_the_camera_turned():
     after = aim.decode(sim.camera())
     assert aim.turned(before, after, (0.0, 0.0), (10.0, 50.0), 124.5)
     assert not aim.turned(before, before, (0.0, 0.0), (10.0, 50.0), 124.5)
+
+
+@pytest.mark.parametrize("sound,name", [("fire_alarm", "smoke alarm"), ("crying_baby", "Baby cry")])
+def test_the_camera_model_is_told_what_soniq_heard(monkeypatch, sound, name):
+    says = "A small red box is on the wall. Nothing looks wrong or unsafe\u2014no smoke or fire."
+    sim, robot, rep = run_once(monkeypatch, sound=sound, says=says)
+    assert name in sim.runs[-1]["prompt"]
+    assert rep.camera == "A small red box is on the wall."  # no false comfort next to an alarm
+
+
+def test_says_where_the_spot_is_when_the_head_is_in_the_way(monkeypatch):
+    sim, robot, rep = run_once(monkeypatch, sound="fire_alarm", thing=(0.8, -2.88, 1.2, RED))
+    assert "just below the middle" in sim.runs[-1]["prompt"]

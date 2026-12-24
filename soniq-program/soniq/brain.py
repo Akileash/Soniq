@@ -4,6 +4,7 @@ The robot side is a small interface (`Robot`) so the same loop drives the Cyberw
 """
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Optional, Protocol
@@ -25,13 +26,53 @@ class Robot(Protocol):
     def describe_source(self) -> str: ...
 
 
-LOOK_PROMPT = (
-    "You are the low front camera on a small home robot that just stopped where a sound was loudest. "
-    "The camera is pointed at where the sound comes from, so what is near the middle of the picture matters most. "
-    "In two short sentences, describe what is there and roughly how far away it is, "
-    "and say plainly if anything looks wrong or unsafe (water, smoke, fire, a person or child in distress). "
-    "If nothing looks wrong, say so."
-)
+def look_prompt(rep: "Report") -> str:
+    """What the camera model is asked. It is told what Soniq heard, as a hint and never as something it can see."""
+    if rep.heard and rep.label != UNSURE:
+        names = [rep.label] + [h["name"] for h in rep.heard if h["name"] != rep.label and h["score"] >= SURE]
+        sure = max(h["score"] for h in rep.heard if h["name"] == rep.label)
+        heard = (f"A sound recognizer that can't see thinks it is: {'; or '.join(names[:3])}. It is "
+                 + ("fairly sure. " if sure >= 0.5 else "not very sure, so it may be something else. "))
+    else:
+        heard = "It couldn't tell what kind of sound it is. "
+    return (
+        "You are the camera on a small home robot that helps people who can't hear. It heard a sound, drove to where it "
+        "was loudest and pointed you toward it. " + heard +
+        "Answer in one or two short sentences for that person. "
+        "Say what in the picture could be making the sound and where in the picture it is. "
+        "If nothing you can see could be making it, say exactly: I can't see what's making the sound. "
+        "Then say what is near the middle of the picture. "
+        "Also mention any water, smoke, fire or person you can really see. "
+        "Only describe what is visible: never say something is there because of the sound's name. "
+        "The sound is still going, so don't say that all is fine or that nothing looks wrong. "
+        "The home can be a simulation with plain shapes and flat colours, so say what a shape looks most like. "
+        "Don't guess distances."
+    )
+
+
+_ALL_CLEAR = re.compile(
+    r"(?:(?:^|(?<=[.!?;])\s*)|,?\s*\b(?:and|but|so|while)\s+)"  # a sentence of its own, or tacked on to one
+    r"(?:(?:overall|otherwise|also),?\s+)?(?:(?:i|we)\s+(?:can\s+|do\s+)?(?:see|notice)\s+|there(?:'s| is| are)\s+)?"
+    r"(?:nothing\b(?:\s+(?:here|else|in view))?(?:\s+(?:looks|look|appears|seems|is)(?:\s+to be)?)?\s+(?:\w+ly\s+)?(?:wrong|unsafe|dangerous|concerning|unusual|out of place)"
+    r"|no\s+(?:\w+\s+)?(?:signs?\s+of\s+)?(?:danger|hazards?|safety (?:issues?|concerns?))"
+    r"|(?:everything|all|it|the (?:area|room|scene))\s+(?:looks|appears|seems|is)\s+(?:safe|fine|normal|ok|okay)\b)"
+    r"(?:(?![,;]?\s*\b(?:but|however|except|apart from|though|although)\b)[^.!?])*[.!?]?", re.I)  # stop at a "but": that part matters
+
+
+def drop_all_clear(said: Optional[str]) -> Optional[str]:
+    """Take "nothing looks wrong" out of the camera's words. One picture can't show that, and Soniq only looks
+    because something is making a noise: next to a smoke alarm it would be false comfort."""
+    if not said:
+        return said
+    cut = _ALL_CLEAR.sub(" ", said)
+    if cut == said:
+        return said
+    kept = re.sub(r"(^|[.!?])[\s,;]*(?:but|however|except(?: for)?|apart from|though|although)\b[\s,]*(\w)",
+                  lambda m: (m[1] + " " + m[2].upper()).lstrip(), cut, flags=re.I)
+    kept = " ".join(kept.split()).strip(" ,;")
+    if not re.search(r"\w", kept):
+        return None
+    return kept if kept[-1] in ".!?" else kept + "."
 
 
 GENERIC = {"Beep, bleep", "Sound effect", "Animal", "Domestic animals, pets", "Music", "Speech", "Noise",
@@ -311,10 +352,12 @@ class Brain:
         # 5. look, from far enough back that the camera sees what's there and not just the wall
         self.phase("looking", heard=rep.heard)
         self._step_back(rep)
-        picture, said = self.robot.look(LOOK_PROMPT, toward=self.toward, height=UP_THERE if self._high_up(rep) else 0.0)
-        rep.camera = said
+        picture, said = self.robot.look(look_prompt(rep), toward=self.toward, height=UP_THERE if self._high_up(rep) else 0.0)
+        rep.camera = drop_all_clear(said)
+        if rep.camera != said:
+            self.log("camera said nothing looked wrong: left that out of the alert")
         rep.camera_aim = getattr(self.robot, "camera_aim", None)
-        self.log("camera: " + (said or "no description"))
+        self.log("camera: " + (rep.camera or "no description"))
         rep.seconds = round(time.time() - t0, 1)
         # 6. report
         self.robot.report(rep, picture)

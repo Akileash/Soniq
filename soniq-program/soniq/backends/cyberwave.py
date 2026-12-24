@@ -326,10 +326,19 @@ class CyberwaveRobot:
                 else:
                     picture = aimed
             self.last_picture = picture
-            return picture, self._describe(prompt, picture)  # the workflow takes its own picture, so stay aimed for it
+            return picture, self._describe(prompt + self._where_to_look(), picture)  # the workflow takes its own picture, so stay aimed for it
         finally:
             if turned:
                 self._camera_forward()
+
+    def _where_to_look(self) -> str:
+        """The rover's head keeps the camera from pointing straight at everything, so say where the spot ended up."""
+        a = self.camera_aim
+        if not a or not a["stands_out"]:
+            return ""
+        side, up = a["at"][0] - a["pan"], a["at"][1] - a["tilt"]
+        words = [w for w, yes in (("below", up < -8), ("above", up > 8), ("left of", side > 8), ("right of", side < -8)) if yes]
+        return f" Look closest at what is {'just ' + ' and '.join(words) if words else 'in'} the middle of the picture."
 
     def _camera_forward(self) -> None:
         try:
