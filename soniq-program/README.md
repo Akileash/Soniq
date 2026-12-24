@@ -18,12 +18,14 @@ It isn't trained on a list of sounds. A smoke alarm, a leak and a crying baby al
 | 2 | **Find the direction** | Runs SRP-PHAT on the 16-mic array: the phase-only cross-correlation of all 120 mic pairs, scanned over 360 degrees, using the real mic layout of the Cyberwave mic-array twin |
 | 3 | **Follow** | Heads where the sound comes from, around furniture, with big steps while it's far and smaller ones as it gets loud. If the direction is unclear it probes for the louder side. It stops once the directions cross less than 0.8 m away and it's getting louder the way it should near a source. If they don't cross clearly, it stops when the direction swings round and it's no longer getting louder |
 | 4 | **Name** | Asks YAMNet, Google's open sound model (521 everyday sounds), what it's hearing, using the clips from the loudest spots |
-| 5 | **Look** | Turns to face the sound, from about 1 m away (1.4 m for alarms, which hang high on a wall) and on the long side of any furniture the sound is in, takes one picture with the front camera and asks a vision model an open question about it |
+| 5 | **Look** | Turns to face the sound, from about 1 m away (1.4 m for alarms, which hang high on a wall) and on the long side of any furniture the sound is in. Then it turns the camera itself toward the sound, takes a close-up, and asks a vision model an open question about what it's looking at |
 | 6 | **Report** | Pops up on your phone with the picture, posts an alert in Cyberwave, and saves the run |
 
 The floor plan is only used to avoid bumping into things and to pick a clear spot for the picture. Soniq is never told which sound is playing or where.
 
 In the phone app you can watch it decide: the direction it hears shows on the camera view and on a small radar, and each stop gets a line like "Heard it 34° left, 94% sure · sounds like crying, sobbing".
+
+**Aiming the camera.** The mic array is flat, so it hears which way a sound comes from but not how high it is. Soniq gets the height from the picture instead. It tips the camera down 8° for one wide look and checks the strip of the picture in the sound's direction for something that stands out in colour from what's around it, like a red box on a white wall or a puddle on a wooden floor. It expects alarms, bells and sirens to be up high and everything else near the floor, because of what YAMNet called the sound, and then turns the camera mount there. The picture you get is a 45° close-up cut from that view. If nothing stands out, you get a wider 90° view straight toward the sound. The camera goes back to straight ahead afterwards. If it doesn't turn (Soniq compares the pictures before and after to check), you get the plain picture straight ahead.
 
 **Sound map.** As it goes, Soniq draws its own map from what it heard: a dot for each stop (darker is louder), a line for the direction the array heard, and a ring where those lines cross. That crossing is a least-squares triangulation from its own measurements. For the baby, the lines first cross at the bedroom doorway, which is where the cry comes out; once Soniq is through the door, it only counts what it hears inside. The map doesn't show walls: Soniq has no camera or lidar mapping, and it drives around furniture using the scene's layout.
 
@@ -94,12 +96,12 @@ Hearing the direction cuts the stops to about a sixth or less, and the distance 
 
 - **Real:** the Cyberwave MuJoCo sim, the rover driving through the scene, its camera picture, the alert, the phone app, and YAMNet running on every clip.
 - **Synthetic:** the offline home's acoustics (loudness falls with distance, each interior wall costs 10 dB, sound also bends through open doorways) and the 16-mic array signals built from those sound paths, plus eight random wall reflections and hiss on every mic. In the sim today, hearing uses the same model with the rover's real position (`SONIQ_EARS=scene`). The cloud sim streams one mono mic, so 16-mic direction finding can't run on sim audio yet; the SRP-PHAT code itself is real and tested. With `SONIQ_EARS=live`, Soniq uses loudness alone.
-- **Known limits:** close to the sound the direction swings around, so Soniq stops beside it rather than on it, which can be just outside a cabinet or a crib. Real rooms echo more than the model, which would make the direction less sure; Soniq then falls back to probing for the louder side. Obstacle avoidance uses the scene's floor plan, not the camera.
+- **Known limits:** close to the sound the direction swings around, so Soniq stops beside it rather than on it, which can be just outside a cabinet or a crib. Real rooms echo more than the model, which would make the direction less sure; Soniq then falls back to probing for the louder side. Obstacle avoidance uses the scene's floor plan, not the camera. The rover's own head blocks the camera when it's tilted up between about 5° and 45°, so for anything high Soniq tilts to 50° and cuts the close-up from the lower part of that view. The close-up is a digital zoom, so small things look soft, and it goes by what stands out: a more colourful thing right beside the real problem could win.
 
 ## Layout
 
 ```
-soniq/            hearing, direction finding (array.py), search, naming, report; the offline home and the Cyberwave robot
+soniq/            hearing, direction finding (array.py), search, naming, aiming the camera (aim.py), report; the offline home and the Cyberwave robot
 soniq/webapp/     the phone app (one page, installable to the home screen)
 scenes/           floor plan and test sounds for the Cyberwave scene
 sounds/           the four test sounds and their credits

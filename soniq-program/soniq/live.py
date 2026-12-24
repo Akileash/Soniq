@@ -76,13 +76,13 @@ class Watched:
                 self._check()
                 return self.robot.turn_to(point)
             return turn_to
-        if name in ("heading", "array_ok"):
+        if name in ("heading", "array_ok", "camera_aim"):
             return getattr(self.robot, name)
         raise AttributeError(name)
 
-    def look(self, prompt: str):
+    def look(self, prompt: str, toward=None, height: float = 0.0):
         self._check()
-        picture, said = self.robot.look(prompt)
+        picture, said = self.robot.look(prompt, toward=toward, height=height)
         self.picture = picture
         if picture:
             self.hub.set_frame(picture)

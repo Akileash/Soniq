@@ -3,7 +3,7 @@ name = "soniq"
 version = "0.1.0"
 description = "A home robot that hears a sound, goes to it, says what it is and what it sees. Built on Cyberwave."
 requires-python = ">=3.10"
-dependencies = ["numpy>=1.26", "scipy>=1.11", "ai-edge-litert>=1.0"]
+dependencies = ["numpy>=1.26", "scipy>=1.11", "ai-edge-litert>=1.0", "pillow>=10"]
 
 [project.optional-dependencies]
 cyberwave = ["cyberwave>=0.7.8"]

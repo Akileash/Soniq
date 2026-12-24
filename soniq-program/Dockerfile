@@ -4,7 +4,7 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 
 COPY pyproject.toml ./
-RUN pip install --no-cache-dir numpy scipy ai-edge-litert "cyberwave>=0.7.8" pytest
+RUN pip install --no-cache-dir numpy scipy ai-edge-litert pillow "cyberwave>=0.7.8" pytest
 
 # YAMNet (Google, Apache-2.0): 521 everyday sound classes, runs on CPU
 ADD https://storage.googleapis.com/download.tensorflow.org/models/tflite/task_library/audio_classification/android/lite-model_yamnet_classification_tflite_1.tflite models/yamnet.tflite

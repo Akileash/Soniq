@@ -20,12 +20,37 @@ class FakeSim:
     """Behaves like the real sim did on Dec 23 2026: it stops 12 cm short of every goal, and it refuses a goal
     within 30 cm of anything (footprint only, whatever the height) with an answer that has no action id."""
 
-    def __init__(self, start, drop_ack_every=0, alert_fails=False, hidden=(), empty_poses=0):
+    def __init__(self, start, drop_ack_every=0, alert_fails=False, hidden=(), empty_poses=0,
+                 thing=None, mount="works"):
         self.plan, self.hidden, self.refusals = FloorPlan.load(SCENE), list(hidden), 0
         self.pos, self.yaw, self.frames = np.asarray(start, float), 0.0, []
         self.drives, self.alerts, self.runs = 0, [], []
         self.empty_poses = empty_poses
+        self.thing, self.mount, self.aim, self.aims = thing, mount, (0.0, 0.0), []  # (x, y, height, colour) to photograph
         self.drop_ack_every, self.alert_fails = drop_ack_every, alert_fails
+
+
+    def camera(self, w=160, h=120) -> bytes:
+        """A plain room (light wall, brown floor) with one coloured thing in it, through the rover's wide lens."""
+        import io
+
+        from PIL import Image
+
+        from soniq import aim
+        k = h / 2 / np.tan(np.radians(124.5 / 2))
+        x, y = np.meshgrid(np.arange(w) + 0.5 - w / 2, np.arange(h) + 0.5 - h / 2)
+        f, left, up = aim._axes(*self.aim)
+        ray = f - x[..., None] / k * left - y[..., None] / k * up
+        ray /= np.linalg.norm(ray, axis=-1, keepdims=True)
+        img = np.where(ray[..., 2:] < -0.15, (150.0, 110.0, 70.0), (225.0, 225.0, 220.0))
+        img = img * (1 + 0.08 * np.sin(40 * ray[..., 1:2]) * np.cos(40 * ray[..., 2:]))
+        gx, gy = self.thing[0] - self.pos[0], self.thing[1] - self.pos[1]
+        c, s = np.cos(self.yaw), np.sin(self.yaw)
+        to = np.array([c * gx + s * gy, -s * gx + c * gy, self.thing[2] - 0.25])
+        img[ray @ (to / np.linalg.norm(to)) > np.cos(np.radians(5))] = self.thing[3]
+        out = io.BytesIO()
+        Image.fromarray(img.clip(0, 255).astype("uint8")).save(out, "JPEG", quality=95)
+        return out.getvalue()
 
 
 def fake_sdk(sim: FakeSim):
@@ -72,7 +97,25 @@ def fake_sdk(sim: FakeSim):
 
         def get_frame(self, fmt="bytes", source="cloud"):
             sim.frames.append((tuple(sim.pos), sim.yaw))
+            if sim.thing:
+                return sim.camera()
             return b"\xff\xd8fakejpeg"
+
+    class Mqtt:
+        connected, topic_prefix = False, ""
+
+        def connect(self):
+            self.connected = True
+
+        def publish(self, topic, message, qos=0):
+            assert self.connected and topic == "cyberwave/joint/rover-uuid/update" and message["source_type"] == "sim_tele"
+            if sim.mount == "error":
+                raise RuntimeError("no connection")
+            pan, tilt = np.degrees(message["pt_base_link_to_pt_link1"]), -np.degrees(message["pt_link1_to_pt_link2"])
+            sim.aims.append((float(pan), float(tilt)))
+            if sim.mount == "works":
+                sim.aim = sim.aims[-1]
+            return True
 
     class Run:
         status, is_terminal, error = "success", True, None
@@ -84,11 +127,12 @@ def fake_sdk(sim: FakeSim):
     class Workflow:
         def trigger(self, params=None):
             sim.runs.append(params)
+            sim.aim_when_asked = sim.aim
             return Run()
 
     class Cyberwave:
         def __init__(self, mode="live"):
-            sim.mode = mode
+            sim.mode, self.mqtt = mode, Mqtt()
             step = lambda at, out: types.SimpleNamespace(started_at=at, output_data=out)  # noqa: E731
             steps = [step(1, [{"params": {"prompt": "Describe what is directly ahead"}}]),
                      step(2, [{"data": {"metadata": {"analysis": {"result": "Waiting for the camera model."}}}}]),
@@ -115,7 +159,7 @@ def run_once(monkeypatch, sound="slow_leak", start=None, **simkw):
     monkeypatch.setitem(sys.modules, "cyberwave", fake_sdk(sim))
     robot = CyberwaveRobot(plan, rover="earbot/twins/rover-grounded", mic="earbot/twins/mic-array",
                            environment="earbot/envs/earbot-lab", ears="scene", scene_path=SCENE,
-                           sound=sound, settle_s=0, look_workflow="earbot/workflows/soniq-look", log=lambda m: None)
+                           sound=sound, settle_s=0, camera_wait_s=0.05, look_workflow="earbot/workflows/soniq-look", log=lambda m: None)
     rep = Brain(robot, plan, namer=SoundNamer(MODEL), log=lambda m: None).run()
     return sim, robot, rep
 
@@ -190,3 +234,46 @@ def test_shows_the_crib_from_its_long_side(monkeypatch, start):
     gap = np.array([0.55, 2.55]) - at
     assert abs((np.degrees(np.arctan2(gap[1], gap[0]) - yaw) + 180) % 360 - 180) < 25
     assert robot.plan.broad_side(at, (0.55, 2.55)) > 25
+
+
+RED, BLUE = (200.0, 30.0, 30.0), (40.0, 90.0, 210.0)
+
+
+def middle(picture):
+    from soniq import aim
+    img = aim.decode(picture)
+    h, w = img.shape[:2]
+    return img[h // 2 - 20:h // 2 + 20, w // 2 - 20:w // 2 + 20].mean((0, 1))
+
+
+@pytest.mark.parametrize("sound,thing,up", [("fire_alarm", (0.8, -2.88, 1.2, RED), True), ("slow_leak", (2.05, 0.1, 0.02, BLUE), False)])
+def test_turns_the_camera_to_what_stands_out(monkeypatch, sound, thing, up):
+    """It is only told the sound's direction: the height comes from its own first look."""
+    sim, robot, rep = run_once(monkeypatch, sound=sound, thing=thing)
+    assert np.abs(middle(robot.last_picture) - np.array(thing[3])).max() < 45  # the thing is in the middle of the picture
+    assert rep.camera_aim["stands_out"] and (rep.camera_aim["tilt"] > 0) == up
+    assert sim.aim_when_asked == pytest.approx((rep.camera_aim["pan"], rep.camera_aim["tilt"]), abs=1)  # still aimed for the description
+    assert sim.aim == (0.0, 0.0)  # and back to straight ahead afterwards
+
+
+def test_wider_view_when_nothing_stands_out(monkeypatch):
+    sim, robot, rep = run_once(monkeypatch, thing=(2.05, 0.1, 0.1, (190.0, 170.0, 145.0)))
+    assert rep.camera_aim["stands_out"] is False and rep.camera_aim["view"] > 60
+    assert sim.aim == (0.0, 0.0)
+
+
+@pytest.mark.parametrize("mount", ["stuck", "error"])
+def test_picture_straight_ahead_when_the_camera_does_not_turn(monkeypatch, mount):
+    sim, robot, rep = run_once(monkeypatch, thing=(2.05, 0.1, 0.02, BLUE), mount=mount)
+    assert robot.last_picture == sim.camera()  # the same picture as before this existed
+    assert rep.camera and rep.camera_aim is None
+
+
+def test_the_picture_itself_shows_whether_the_camera_turned():
+    from soniq import aim
+    sim = FakeSim((0.0, 0.0), thing=(1.0, 0.2, 0.9, RED))
+    before = aim.decode(sim.camera())
+    sim.aim = (10.0, 50.0)
+    after = aim.decode(sim.camera())
+    assert aim.turned(before, after, (0.0, 0.0), (10.0, 50.0), 124.5)
+    assert not aim.turned(before, before, (0.0, 0.0), (10.0, 50.0), 124.5)

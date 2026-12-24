@@ -18,9 +18,20 @@ from typing import Optional
 
 import numpy as np
 
+from .. import aim
 from ..audio import SAMPLE_RATE
 from ..scene import FloorPlan
 
+
+# The camera sits on the rover's pan and tilt mount. In the sim the rover's head is part of the body and doesn't turn
+# with it, so at some tilts the lens looks into the head. Clear ones, measured on the sim Dec 24 2026:
+PAN, TILT = "pt_base_link_to_pt_link1", "pt_link1_to_pt_link2"
+LENS_FOV = 124.5  # up and down, in degrees
+LOOK_AROUND = -8.0  # sees from the floor in front of the rover to 54 degrees up, with nothing in the way
+TILT_LOW = (-25.0, -8.0)
+TILT_HIGH = 50.0
+HIGH = 25.0  # anything seen higher than this is worth looking up for
+PAN_MAX = 20.0
 
 STOPS_SHORT_M = 0.11  # measured on the sim, Dec 23 2026: every drive ended 0.11 to 0.12 m before its goal
 
@@ -29,7 +40,7 @@ class CyberwaveRobot:
     def __init__(self, plan: FloorPlan, *, rover: str, mic: str, environment: str,
                  ears: str = "scene", scene_path: Optional[str] = None, sound: Optional[str] = None,
                  look_workflow: Optional[str] = None, mic_sensor: Optional[str] = None,
-                 nav_timeout_s: float = 30.0, settle_s: float = 0.15, log=print):
+                 nav_timeout_s: float = 30.0, settle_s: float = 0.15, camera_wait_s: float = 5.0, log=print):
         from cyberwave import Cyberwave  # imported here so offline use needs no SDK
 
         self.plan, self.log, self.nav_timeout_s, self.settle_s = plan, log, nav_timeout_s, settle_s
@@ -38,6 +49,8 @@ class CyberwaveRobot:
         self.rover = self.cw.twin(twin_id=rover, environment_id=environment)
         self.mic_id, self.mic_sensor = mic, mic_sensor
         self.look_workflow = look_workflow
+        self.camera_wait_s = camera_wait_s
+        self.camera_aim: Optional[dict] = None  # how the last picture was aimed
         self.ears_mode = ears
         self.array_ok = ears == "scene"  # the cloud sim streams one mono mic, so 16-mic direction needs scene hearing
         self.heading = 0.0
@@ -232,13 +245,99 @@ class CyberwaveRobot:
         return None
 
     # -- looking and reporting ------------------------------------------------------------------------------------
-    def look(self, prompt: str):
-        picture = None
+    def _grab(self) -> Optional[bytes]:
         try:
-            picture = self.rover.get_frame("bytes", source="cloud")
+            return self.rover.get_frame("bytes", source="cloud")
         except Exception as e:  # camera not streaming
             self.log(f"camera: no frame ({e})")
-        self.last_picture = picture
+            return None
+
+    def _turn_camera(self, pan: float, tilt: float) -> None:
+        """Ask the camera mount to turn (degrees, left and up). This is what the SDK's joints.set sends."""
+        want = {PAN: float(np.radians(pan)), TILT: float(-np.radians(tilt))}  # this joint counts down as positive
+        mqtt = self.cw.mqtt
+        if not mqtt.connected:
+            mqtt.connect()
+        topic = f"{getattr(mqtt, 'topic_prefix', '') or ''}cyberwave/joint/{self.rover.uuid}/update"
+        mqtt.publish(topic, {"source_type": "sim_tele", **want}, qos=1)
+
+    def _look_that_way(self, before, was, now):
+        """Turn the camera and return the new picture, once the picture itself shows that it turned. Else None."""
+        deadline = time.time() + self.camera_wait_s
+        while True:
+            self._turn_camera(*now)
+            time.sleep(6 * self.settle_s)
+            picture = self._grab()
+            if picture is not None:
+                after = aim.decode(picture)
+                if max(abs(now[0] - was[0]), abs(now[1] - was[1])) < 4 or aim.turned(before, after, was, now, LENS_FOV):
+                    return after
+            if time.time() > deadline:
+                return None
+
+    def _aimed_picture(self, level: bytes, toward, height: float) -> Optional[bytes]:
+        """Look around once with the wide lens, find what stands out in the sound's direction, turn the camera to it
+        and return a close-up. None if the camera didn't turn."""
+        to = np.asarray(toward, float) - np.asarray(self._pos, float)
+        side = float(np.degrees((np.arctan2(to[1], to[0]) - self.heading + np.pi) % (2 * np.pi) - np.pi))
+        if abs(side) > 45:
+            return None  # the rover couldn't turn to it
+        around = (0.0, LOOK_AROUND)
+        seen = self._look_that_way(aim.decode(level), (0.0, 0.0), around)
+        if seen is None:
+            return None
+        spot = aim.find(seen, pan=around[0], tilt=around[1], fov=LENS_FOV, azimuth=side, height=height)
+        there = (float(np.clip(spot.azimuth, -PAN_MAX, PAN_MAX)),
+                 TILT_HIGH if spot.elevation > HIGH else float(np.clip(spot.elevation, *TILT_LOW)))
+        close = self._look_that_way(seen, around, there)
+        if close is not None and spot.stands_out:  # find it again in the new picture, unless the head is in the way
+            again = aim.find(close, pan=there[0], tilt=there[1], fov=LENS_FOV, azimuth=spot.azimuth,
+                             height=spot.elevation, spread=5.0, side=5.0)
+            close, spot = (close, again) if again.stands_out else (None, spot)
+        if close is None:  # that view didn't work out: use the first one
+            self._turn_camera(*around)
+            close, there = seen, around
+        self.camera_aim = {"pan": round(there[0]), "tilt": round(there[1]), "stands_out": spot.stands_out,
+                           "at": [round(spot.azimuth), round(spot.elevation)], "view": round(spot.view)}
+        self.log(f"camera turned to {there[0]:+.0f} left, {there[1]:+.0f} up: "
+                 + ("something stands out there" if spot.stands_out else "nothing stands out, showing a wider view"))
+        return aim.close_up(close, spot, pan=there[0], tilt=there[1], fov=LENS_FOV)
+
+    def look(self, prompt: str, toward=None, height: float = 0.0):
+        """Take the picture and ask what is there. `toward` is the point the sound comes from; `height` is roughly how
+        high to expect it, in degrees, from the kind of sound. If the camera can't be turned, the picture is the one
+        straight ahead."""
+        picture, self.camera_aim = self._grab(), None
+        turned = False
+        try:
+            if toward is not None and picture is not None:
+                try:
+                    turned = True
+                    aimed = self._aimed_picture(picture, toward, height)
+                    if aimed is None:
+                        self.log("the camera didn't turn: using the picture straight ahead")
+                except Exception as e:  # a picture straight ahead beats no picture
+                    aimed = None
+                    self.log(f"camera aim failed ({e}): using the picture straight ahead")
+                if aimed is None:
+                    self.camera_aim = None
+                    self._camera_forward()
+                    turned = False
+                else:
+                    picture = aimed
+            self.last_picture = picture
+            return picture, self._describe(prompt, picture)  # the workflow takes its own picture, so stay aimed for it
+        finally:
+            if turned:
+                self._camera_forward()
+
+    def _camera_forward(self) -> None:
+        try:
+            self._turn_camera(0.0, 0.0)
+        except Exception as e:
+            self.log(f"camera: couldn't turn it back ({e})")
+
+    def _describe(self, prompt: str, picture) -> Optional[str]:
         said = None
         if self.look_workflow and picture is None:
             self.log("camera description skipped: no camera frame (is the sim running?)")
@@ -256,7 +355,7 @@ class CyberwaveRobot:
                     self.log(f"camera description: workflow ended {run.status} {run.error or ''}".strip())
             except Exception as e:
                 self.log(f"camera description failed: {e}")
-        return picture, said
+        return said
 
     def _said_in_steps(self, run) -> Optional[str]:
         """The camera model's answer, from the output of the workflow's steps (last step first)."""

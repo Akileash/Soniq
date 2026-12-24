@@ -20,14 +20,15 @@ class Robot(Protocol):
     def position(self) -> tuple[float, float]: ...
     def go(self, target: tuple[float, float]) -> tuple[float, float]: ...
     def listen(self, seconds: float) -> np.ndarray: ...
-    def look(self, prompt: str) -> tuple[Optional[bytes], Optional[str]]: ...
+    def look(self, prompt: str, toward=None, height: float = 0.0) -> tuple[Optional[bytes], Optional[str]]: ...
     def report(self, report: "Report", picture: Optional[bytes]) -> None: ...
     def describe_source(self) -> str: ...
 
 
 LOOK_PROMPT = (
     "You are the low front camera on a small home robot that just stopped where a sound was loudest. "
-    "In two short sentences, describe what is directly ahead and roughly how far away it is, "
+    "The camera is pointed at where the sound comes from, so what is near the middle of the picture matters most. "
+    "In two short sentences, describe what is there and roughly how far away it is, "
     "and say plainly if anything looks wrong or unsafe (water, smoke, fire, a person or child in distress). "
     "If nothing looks wrong, say so."
 )
@@ -43,6 +44,7 @@ UNSURE = "Unclear sound"
 
 
 HIGH_UP = ("alarm", "smoke", "siren", "bell", "buzzer")  # YAMNet names of things that hang on a wall or ceiling
+UP_THERE = 28.0  # degrees: roughly where such a thing shows up from 1.4 m away
 
 
 @dataclass
@@ -64,6 +66,7 @@ class Report:
     estimate: Optional[dict] = None  # where the heard directions cross (sound map)
     track: list[dict] = field(default_factory=list)
     looked_from: Optional[tuple[float, float]] = None  # where the picture was taken
+    camera_aim: Optional[dict] = None  # how the camera was turned for it (degrees)
 
     @property
     def label(self) -> str:
@@ -116,6 +119,7 @@ class Brain:
         self.steps_heard = 0
         self.loudest: list[tuple[float, np.ndarray]] = []  # the clips from the loudest stops, for naming
         self.stops: list[dict] = []  # what it heard where: the sound map
+        self.toward: Optional[tuple[float, float]] = None  # the point the picture should show
 
     def _names(self, clip) -> list[dict]:
         return [{"name": l.name, "score": round(l.score, 3)} for l in self.namer.name(clip)]
@@ -163,10 +167,14 @@ class Brain:
                 heard = inside
         return triangulate(heard)
 
+    @staticmethod
+    def _high_up(rep: Report) -> bool:
+        return any(w in rep.label.lower() for w in HIGH_UP)
+
     def _step_back(self, rep: Report, far: float = 0.95, high_up: float = 1.4, run_up: float = 0.35) -> None:
         """At the loudest spot the rover can be 30 cm from a wall and facing along it. Back off to about
         `far` metres and drive the last bit toward the sound, so it ends up facing it."""
-        if any(w in rep.label.lower() for w in HIGH_UP):
+        if self._high_up(rep):
             far = high_up  # alarms hang on a wall: from close by, the rover's own microphone housing hides them
         end = np.asarray(rep.end, float)
         src = end
@@ -179,11 +187,16 @@ class Brain:
             # crossings this close are good for direction, poor for distance: look at least 60 cm that way
             th = np.radians(last[-1]["bearing"])
             src = here + 0.6 * np.array([np.cos(th), np.sin(th)])
+        self.toward = tuple(src)
+        if last and src is end:  # no good crossing: point the camera the way it last heard it from there
+            th = np.radians(last[-1]["bearing"])
+            self.toward = tuple(end + np.array([np.cos(th), np.sin(th)]))
         if turn and self.plan.at_doorway(here):  # looking in from a doorway: face the way the sound comes from
             heard = [s for s in rep.track if s.get("bearing") is not None and np.hypot(s["x"] - here[0], s["y"] - here[1]) < 0.3]
             if heard:
                 th = np.radians(heard[-1]["bearing"])
-                off = turn(tuple(here + np.array([np.cos(th), np.sin(th)])))
+                self.toward = tuple(here + np.array([np.cos(th), np.sin(th)]))
+                off = turn(self.toward)
                 rep.looked_from = (round(float(self.robot.position()[0]), 3), round(float(self.robot.position()[1]), 3))
                 self.log(f"looking in from the doorway ({off:.0f} degrees off)")
                 return
@@ -298,8 +311,9 @@ class Brain:
         # 5. look, from far enough back that the camera sees what's there and not just the wall
         self.phase("looking", heard=rep.heard)
         self._step_back(rep)
-        picture, said = self.robot.look(LOOK_PROMPT)
+        picture, said = self.robot.look(LOOK_PROMPT, toward=self.toward, height=UP_THERE if self._high_up(rep) else 0.0)
         rep.camera = said
+        rep.camera_aim = getattr(self.robot, "camera_aim", None)
         self.log("camera: " + (said or "no description"))
         rep.seconds = round(time.time() - t0, 1)
         # 6. report

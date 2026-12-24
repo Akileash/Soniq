@@ -133,7 +133,7 @@ class OfflineHome:
             out = out + plane_wave(echo, float(self.rng.uniform(0, 360)), self.heading) * loudest * 10 ** (-self.rng.uniform(6, 14) / 20)
         return (out + hiss).astype(np.float32)
 
-    def look(self, prompt: str):
+    def look(self, prompt: str, toward=None, height: float = 0.0):
         return None, None  # no camera offline
 
     def report(self, report, picture) -> None:
