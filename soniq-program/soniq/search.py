@@ -261,12 +261,60 @@ class BearingSearch(LoudnessSearch):
             return None, None, None
         return here2, lv, self._last_b
 
+    def _far_side(self, here, b, res):
+        """The way is blocked. Is the sound at that furniture, or beyond it? Along one line of approach the directions
+        barely cross, so step to the side, listen again and cross the two. Returns (here, level, bearing, route round
+        to it); an empty route means stop."""
+        heard = [t for t in res.track if t.kind != "via" and t.bearing is not None]
+        lv = heard[-1].level_db
+        if b is None or b.confidence < self.trust:
+            return here, lv, b, []
+        wide = max(abs((s.bearing - t.bearing + 180) % 360 - 180) for s in heard for t in heard)
+        left = self._left(here)
+        if wide >= 40 and left is not None and left < 1.2:
+            return here, lv, b, []  # heard from clearly different sides, and it's right here
+        best = None
+        for ang in (b.deg + 90, b.deg - 90, b.deg + 120, b.deg - 120):
+            for far in (1.2, 0.9):
+                spot = here + far * np.array([np.cos(np.radians(ang)), np.sin(np.radians(ang))])
+                if not self.plan.free(spot) or (best is not None and far <= best[0]):
+                    continue
+                way = [tuple(spot)] if self.plan.segment_free(here, spot, margin=-0.05) else self.plan.plan(tuple(here), tuple(spot))
+                legs = np.vstack([here, np.asarray(way, float)]) if way else np.empty((0, 2))
+                if len(legs) and np.linalg.norm(np.diff(legs, axis=0), axis=1).sum() < 1.6 * far:
+                    best = (far, way)
+        if best is None:
+            return here, lv, b, []
+        was, first = here, b
+        for p in best[1][:-1]:
+            pos = self.go(tuple(p))
+            res.track.append(Step((float(pos[0]), float(pos[1])), float("nan"), "via"))
+        got = self._stop(tuple(best[1][-1]), "probe", res)
+        if got[0] is None:
+            return here, lv, b, []
+        here, lv, b = got
+        if b is None or b.confidence < self.trust:
+            return here, lv, b, []
+        u, v = (np.array([np.cos(np.radians(d)), np.sin(np.radians(d))]) for d in (first.deg, b.deg))
+        cross = u[0] * v[1] - u[1] * v[0]
+        gap = here - was
+        r = (gap[0] * v[1] - gap[1] * v[0]) / cross if abs(cross) > 0.15 else -1.0  # metres from the first spot
+        if r < 0:
+            return here, lv, b, []  # still nearly parallel: no telling how far it is
+        lo, hi = np.asarray(self.plan.bounds[:2]), np.asarray(self.plan.bounds[2:])
+        src = np.clip(was + r * u, lo, hi)
+        spot = np.asarray(self.plan.nearest_free(tuple(src)), float)
+        if r < 1.2 or self.plan.walls_crossed(was, src) or np.linalg.norm(spot - src) > np.linalg.norm(was - src) - 0.6:
+            return here, lv, b, []  # it's at the furniture, or there is no spot clearly closer than before
+        return here, lv, b, self.plan.plan(tuple(here), tuple(spot))
+
     def run(self, start) -> SearchResult:
         res = SearchResult()
         here = np.asarray(start, float)
         lv, b = self.hear()
         res.track.append(self._step(here, lv, "start", b))
         best, stall, moves, step, last_dir, swung, excused, swings, stuck = lv, 0, 0, self.step_m, None, False, 0, 0, 0
+        went_round = False
         while moves < self.max_moves:
             swung = False
             if b is not None and b.confidence >= self.trust:
@@ -308,6 +356,23 @@ class BearingSearch(LoudnessSearch):
                 if step > self.min_step_m:
                     step = max(self.min_step_m, step / 2)
                     continue
+                way = []
+                if not went_round:  # once per run: drive round the furniture and carry on from its far side
+                    went_round = True
+                    here, lv, b, way = self._far_side(here, b, res)
+                if way:
+                    for p in way[:-1]:
+                        pos = self.go(tuple(p))
+                        res.track.append(Step((float(pos[0]), float(pos[1])), float("nan"), "via"))
+                    got = self._stop(tuple(way[-1]), "step", res)
+                    if got[0] is not None:
+                        here, lv, b = got
+                        moves, step, last_dir, stall = moves + 1, self.min_step_m * 2, None, 0
+                        best = max(best, lv)
+                        if self._arrived(here, res):
+                            res.stopped_because = "it's right by the sound"
+                            return res
+                        continue
                 res.stopped_because = "the sound is just past furniture or a wall it can't drive through"
                 break
             prev_dir = last_dir
