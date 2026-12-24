@@ -29,6 +29,12 @@ def make_handler(hub: Hub):
         def log_message(self, fmt, *args):  # keep the terminal for Soniq's own lines
             return
 
+        def handle_one_request(self):
+            try:
+                super().handle_one_request()
+            except (BrokenPipeError, ConnectionResetError):  # the phone closed the page before the answer was ready
+                self.close_connection = True
+
         def _send(self, code: int, body: bytes, ctype: str, cache: str = "no-store"):
             self.send_response(code)
             self.send_header("Content-Type", ctype)
