@@ -21,13 +21,13 @@ class FakeSim:
     within 30 cm of anything (footprint only, whatever the height) with an answer that has no action id."""
 
     def __init__(self, start, drop_ack_every=0, alert_fails=False, hidden=(), empty_poses=0,
-                 thing=None, mount="works", says="A wet floor under an open sink cabinet, about half a metre ahead."):
+                 thing=None, mount="works", loading=0, says="A wet floor under an open sink cabinet, about half a metre ahead."):
         self.plan, self.hidden, self.refusals = FloorPlan.load(SCENE), list(hidden), 0
         self.pos, self.yaw, self.frames = np.asarray(start, float), 0.0, []
         self.drives, self.alerts, self.runs = 0, [], []
         self.empty_poses = empty_poses
         self.thing, self.mount, self.aim, self.aims = thing, mount, (0.0, 0.0), []  # (x, y, height, colour) to photograph
-        self.says = says
+        self.loading, self.loading_answers, self.says = loading, 0, says  # drives it turns down while it is still loading
         self.drop_ack_every, self.alert_fails = drop_ack_every, alert_fails
 
 
@@ -68,6 +68,9 @@ def fake_sdk(sim: FakeSim):
     class Nav:
         def goto(self, position=None, yaw=None, **kw):
             assert sim.mode == "simulation", "drive sent to the real robot, not the sim"
+            if sim.loading_answers < sim.loading:  # word for word what Cyberwave said on Dec 24 2026
+                sim.loading_answers += 1
+                return {"detail": "Simulation is not ready to receive navigation commands. Wait for the simulator to finish loading, then retry."}
             target = np.asarray(position[:2], float)
             for x0, y0, x1, y1 in list(sim.plan.obstacles.values()) + sim.hidden:
                 if x0 - 0.3 < target[0] < x1 + 0.3 and y0 - 0.3 < target[1] < y1 + 0.3:
@@ -160,7 +163,7 @@ def run_once(monkeypatch, sound="slow_leak", start=None, **simkw):
     monkeypatch.setitem(sys.modules, "cyberwave", fake_sdk(sim))
     robot = CyberwaveRobot(plan, rover="earbot/twins/rover-grounded", mic="earbot/twins/mic-array",
                            environment="earbot/envs/earbot-lab", ears="scene", scene_path=SCENE,
-                           sound=sound, settle_s=0, camera_wait_s=0.05, look_workflow="earbot/workflows/soniq-look", log=lambda m: None)
+                           sound=sound, settle_s=0, camera_wait_s=0.05, ready_wait_s=0.5, look_workflow="earbot/workflows/soniq-look", log=lambda m: None)
     rep = Brain(robot, plan, namer=SoundNamer(MODEL), log=lambda m: None).run()
     return sim, robot, rep
 
@@ -278,6 +281,18 @@ def test_the_picture_itself_shows_whether_the_camera_turned():
     after = aim.decode(sim.camera())
     assert aim.turned(before, after, (0.0, 0.0), (10.0, 50.0), 124.5)
     assert not aim.turned(before, before, (0.0, 0.0), (10.0, 50.0), 124.5)
+
+
+def test_waits_for_a_sim_that_is_still_loading(monkeypatch):
+    sim, robot, rep = run_once(monkeypatch, loading=4)
+    assert sim.loading_answers == 4
+    assert not robot.plan.refused  # it asked again instead of steering around a spot that is fine
+    assert np.linalg.norm(np.asarray(rep.end) - np.array([2.0, 0.0])) < 0.95
+
+
+def test_gives_up_waiting_for_a_sim_that_never_loads(monkeypatch):
+    sim, robot, rep = run_once(monkeypatch, loading=10**6)
+    assert sim.drives == 0 and rep.stopped_because  # it still ends with a report
 
 
 @pytest.mark.parametrize("sound,name", [("fire_alarm", "smoke alarm"), ("crying_baby", "Baby cry")])

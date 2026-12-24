@@ -40,7 +40,8 @@ class CyberwaveRobot:
     def __init__(self, plan: FloorPlan, *, rover: str, mic: str, environment: str,
                  ears: str = "scene", scene_path: Optional[str] = None, sound: Optional[str] = None,
                  look_workflow: Optional[str] = None, mic_sensor: Optional[str] = None,
-                 nav_timeout_s: float = 30.0, settle_s: float = 0.15, camera_wait_s: float = 5.0, log=print):
+                 nav_timeout_s: float = 30.0, settle_s: float = 0.15, camera_wait_s: float = 5.0,
+                 ready_wait_s: float = 45.0, log=print):
         from cyberwave import Cyberwave  # imported here so offline use needs no SDK
 
         self.plan, self.log, self.nav_timeout_s, self.settle_s = plan, log, nav_timeout_s, settle_s
@@ -50,6 +51,7 @@ class CyberwaveRobot:
         self.mic_id, self.mic_sensor = mic, mic_sensor
         self.look_workflow = look_workflow
         self.camera_wait_s = camera_wait_s
+        self.ready_wait_s = ready_wait_s  # how long to keep asking while the sim is still loading
         self.camera_aim: Optional[dict] = None  # how the last picture was aimed
         self.ears_mode = ears
         self.array_ok = ears == "scene"  # the cloud sim streams one mono mic, so 16-mic direction needs scene hearing
@@ -141,7 +143,7 @@ class CyberwaveRobot:
         yaw = float(np.arctan2(to[1], to[0])) if np.linalg.norm(to) > 0.02 else self.heading
         status = None
         try:
-            resp = self.rover.navigation.goto(position=[x, y, self.plan.z], yaw=yaw)
+            resp = self._goto_when_ready([x, y, self.plan.z], yaw)
             action = resp.get("action_id") if isinstance(resp, dict) else getattr(resp, "action_id", None)
             if action:
                 try:
@@ -165,6 +167,24 @@ class CyberwaveRobot:
         facing = self._read_heading()
         self.heading = yaw if facing is None else facing
         return self._pos
+
+    def _goto_when_ready(self, position, yaw):
+        """Ask for a drive. A sim that has just started turns drives down until it has loaded: ask again for a while."""
+        deadline, waiting = time.time() + self.ready_wait_s, False
+        while True:
+            try:
+                resp, error = self.rover.navigation.goto(position=position, yaw=yaw), None
+            except Exception as e:
+                resp, error = None, e
+            sent = (resp or {}).get("action_id") if isinstance(resp, dict) else getattr(resp, "action_id", None)
+            if sent or not _still_loading(str(error) if error else _why(resp)) or time.time() >= deadline:
+                if error:
+                    raise error
+                return resp
+            if not waiting:
+                self.log("the simulation is still loading: waiting to drive")
+                waiting = True
+            time.sleep(min(2.0, self.ready_wait_s / 10))
 
     def turn_to(self, point) -> float:
         """Turn on the spot to face `point`. Returns how far off it still is, in degrees."""
@@ -404,6 +424,11 @@ def _why(resp) -> str:
     if isinstance(resp, list):
         return _why(resp[0]) if resp else "no reason given"
     return str(resp)[:300]
+
+
+def _still_loading(why: str) -> bool:
+    why = why.lower()
+    return "simulat" in why and ("not ready" in why or "loading" in why)
 
 
 def _find_answer(obj) -> Optional[str]:
