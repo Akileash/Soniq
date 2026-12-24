@@ -4,6 +4,7 @@ The robot side is a small interface (`Robot`) so the same loop drives the Cyberw
 """
 from __future__ import annotations
 
+import os
 import re
 import time
 from dataclasses import asdict, dataclass, field
@@ -108,6 +109,8 @@ class Report:
     track: list[dict] = field(default_factory=list)
     looked_from: Optional[tuple[float, float]] = None  # where the picture was taken
     camera_aim: Optional[dict] = None  # how the camera was turned for it (degrees)
+    planner: str = "rules"  # who picked the stops: "rules" or "rl" (learned)
+    planner_note: str = ""
 
     @property
     def label(self) -> str:
@@ -149,7 +152,12 @@ class Report:
 class Brain:
     def __init__(self, robot: Robot, plan: FloorPlan, namer: Optional[SoundNamer] = None,
                  clip_s: float = 4.0, margin_db: float = 10.0, max_wait_clips: int = 30, log=print, phase=None,
-                 use_array: Optional[bool] = None):
+                 use_array: Optional[bool] = None, planner: Optional[str] = None, focus: Optional[bool] = None):
+        self.planner = (planner or os.environ.get("SONIQ_PLANNER") or "rules").strip().lower()
+        if self.planner not in ("rules", "rl"):
+            raise ValueError(f"SONIQ_PLANNER is {self.planner!r}; use rules or rl")
+        # "focused hearing": tell the new sound from the room's own hum. The learned planner needs it; the rules can use it too
+        self.focus = (self.planner == "rl" or os.environ.get("SONIQ_FOCUS") == "1") if focus is None else focus
         self.robot, self.plan, self.clip_s, self.log = robot, plan, clip_s, log
         self.phase = phase or (lambda name, **info: None)  # lets the phone app follow along
         self.namer = namer or SoundNamer()
@@ -161,6 +169,7 @@ class Brain:
         self.loudest: list[tuple[float, np.ndarray]] = []  # the clips from the loudest stops, for naming
         self.stops: list[dict] = []  # what it heard where: the sound map
         self.toward: Optional[tuple[float, float]] = None  # the point the picture should show
+        self.room, self.new, self.share = [], None, 1.0  # focused hearing: spectra of the room and of the new sound
 
     def _names(self, clip) -> list[dict]:
         return [{"name": l.name, "score": round(l.score, 3)} for l in self.namer.name(clip)]
@@ -174,7 +183,14 @@ class Brain:
 
         x = self.robot.listen_array(self.clip_s)
         heading = float(getattr(self.robot, "heading", 0.0) or 0.0)
-        b = srp_phat(x, heading)
+        if self.new is None:
+            b = srp_phat(x, heading)
+        else:  # listen for the new sound: only in its frequencies, and don't trust a direction heard while it paused
+            from .rl.timbre import focus
+
+            self.share, weight = focus(x, self.room, self.new)
+            b = srp_phat(x, heading, weight=weight)
+            b.confidence *= min(1.0, 2 * self.share)
         lv = level_db(x)  # all 16 mics together: one mic alone jumps around with echoes
         self.steps_heard += 1
         pos = self.robot.position()
@@ -289,7 +305,9 @@ class Brain:
         # 1. learn the room, then wait for anything clearly louder
         self.phase("learning")
         while not self.detector.ready:
-            self.detector.learn(self.robot.listen(self.clip_s))
+            clip = self.robot.listen(self.clip_s)
+            self.detector.learn(clip)
+            self.room.append(clip)
         rep.background_db = round(self.detector.floor_db, 1)
         self.log(f"listening · room background {rep.background_db:.1f} dBFS")
         self.phase("listening", background_db=rep.background_db)
@@ -310,7 +328,13 @@ class Brain:
         self.log(f"heard something {lv - rep.background_db:+.1f} dB over the room · first guess: "
                  + ", ".join(h["name"] for h in rep.heard_first))
         # 2. how steady is it? A sound that swells and fades (a cry) needs longer listening per spot
-        steady = [level_db(self.robot.listen(self.clip_s)) for _ in range(4)]
+        clips = [self.robot.listen(self.clip_s) for _ in range(4)]
+        steady = [level_db(c) for c in clips]
+        if self.focus and self.use_array:
+            from .rl.timbre import bands
+
+            self.room = np.mean([bands(c) for c in self.room], axis=0)
+            self.new = np.maximum(bands(max([first] + clips, key=level_db)) - self.room, 1e-3 * self.room)
         spread = float(np.std(steady))
         moves = {}
         if spread > 0.7:  # swelling sound: listen longer and take bigger probes so distance beats the swell
@@ -322,8 +346,14 @@ class Brain:
         self.phase("following")
         if self.use_array:
             arr = {k: v for k, v in moves.items() if k in ("window", "patience")}
-            search = BearingSearch(self.plan, go=self.robot.go, listen=self.listen_level, hear=self.hear,
-                                   where=lambda: self._where(self.stops), **arr)
+            kw = dict(go=self.robot.go, listen=self.listen_level, hear=self.hear, where=lambda: self._where(self.stops), **arr)
+            if self.planner == "rl":
+                from .rl.search import LearnedSearch
+
+                search = LearnedSearch(self.plan, floor_db=self.detector.floor_db, share=lambda: self.share, **kw)
+                self.log("the learned planner (RL) picks the stops, the rules stand by")
+            else:
+                search = BearingSearch(self.plan, **kw)
             self.log("hearing direction with the 16-mic array (SRP-PHAT)")
         else:
             search = LoudnessSearch(self.plan, go=self.robot.go, listen=self.listen_level, **moves)
@@ -333,6 +363,9 @@ class Brain:
                       "db": None if s.kind == "via" else round(s.level_db, 1), "kind": s.kind,
                       "bearing": s.bearing, "confidence": s.confidence} for s in res.track]
         rep.method = "direction (16-mic SRP-PHAT) + loudness" if self.use_array else "loudness gradient"
+        if self.use_array and self.planner == "rl":
+            rep.planner, rep.planner_note = "rl", search.note
+            rep.method += ", stops picked by the learned planner"
         if self.use_array:
             rep.estimate = self._where([t for t in rep.track if t["kind"] != "via"])
         rep.moves = len(res.track) - 1

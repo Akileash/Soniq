@@ -40,9 +40,10 @@ def mic_positions(heading_rad: float = 0.0) -> np.ndarray:
 
 
 def srp_phat(x: np.ndarray, heading_rad: float = 0.0, fs: int = SAMPLE_RATE, frame: int = 2048,
-             up: int = 8) -> Bearing:
+             up: int = 8, weight=None) -> Bearing:
     """x: (16, n) samples. Averages cross-spectra over frames, then looks up each pair's correlation at the
-    delay every direction would give."""
+    delay every direction would give. weight: optional, how much to trust each of equal slices of BAND_HZ
+    (listening for one sound among others); None treats them all the same."""
     x = np.asarray(x, float)
     m, n = x.shape
     hop = frame // 2
@@ -50,6 +51,10 @@ def srp_phat(x: np.ndarray, heading_rad: float = 0.0, fs: int = SAMPLE_RATE, fra
     starts = range(0, max(1, n - frame + 1), hop)
     F = np.fft.rfftfreq(frame, 1 / fs)
     band = (F >= BAND_HZ[0]) & (F <= BAND_HZ[1])
+    trust = band.astype(float)
+    if weight is not None:
+        k = np.clip(((F - BAND_HZ[0]) / (BAND_HZ[1] - BAND_HZ[0]) * len(weight)).astype(int), 0, len(weight) - 1)
+        trust = trust * np.asarray(weight, float)[k]
     X = np.stack([np.fft.rfft(x[:, s:s + frame] * win, axis=1) for s in starts])  # (frames, 16, bins)
     nfft = frame * up
     pos = mic_positions(heading_rad)
@@ -59,7 +64,7 @@ def srp_phat(x: np.ndarray, heading_rad: float = 0.0, fs: int = SAMPLE_RATE, fra
     P = np.zeros(360)
     for i, j in PAIRS:
         G = (X[:, i] * np.conj(X[:, j])).mean(axis=0)
-        G = np.where(band, G / (np.abs(G) + 1e-12), 0)
+        G = trust * (G / (np.abs(G) + 1e-12))
         cc = np.fft.irfft(G, nfft)  # correlation at lag k/(fs*up)
         lag = (delay[i] - delay[j]) * fs * up  # mic i leads by this many (upsampled) samples
         k = np.round(-lag).astype(int) % nfft

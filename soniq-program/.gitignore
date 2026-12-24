@@ -4,3 +4,6 @@ models/*.tflite
 __pycache__/
 *.egg-info/
 .pytest_cache/
+training/homes.npz
+ckpt/
+results/

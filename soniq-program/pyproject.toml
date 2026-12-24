@@ -16,7 +16,7 @@ soniq = "soniq.cli:main"
 include = ["soniq*"]
 
 [tool.setuptools.package-data]
-soniq = ["webapp/*", "webapp/icons/*"]
+soniq = ["webapp/*", "webapp/icons/*", "rl/*.npz"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

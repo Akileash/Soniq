@@ -68,6 +68,10 @@ docker compose run --rm soniq sounds                       # what YAMNet hears i
 docker compose run --rm --entrypoint pytest soniq          # the tests, no account needed
 ```
 
+### Try the learned planner
+
+Soniq normally decides where to drive next with rules. There's also a planner trained with reinforcement learning. To try it, put `SONIQ_PLANNER=rl` in `.env` and start Soniq again. Everything else works the same, and the rules take over if it gets stuck. On harder random homes with simulated hearing it finds more sounds in fewer stops, but drives a bit further. The numbers and how it was trained are in [docs/rl.md](docs/rl.md).
+
 ## The test home
 
 The Cyberwave scene is a small apartment with four sounds. One plays at a time, and Soniq is never told which.
@@ -110,4 +114,5 @@ sounds/           the four test sounds and their credits
 tests/            run without an account
 docs/             maps and results from offline runs
 scripts/          the offline benchmark
+training/         how the learned planner was trained and compared (needs torch and numba)
 ```
