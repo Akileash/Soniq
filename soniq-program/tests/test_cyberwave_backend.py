@@ -1,6 +1,7 @@
 """The Cyberwave robot against a stand-in SDK (no account, no network): it drives, reads the live pose,
-hears with scene hearing (synthetic), grabs the camera, asks the look workflow and posts the alert.
+hears with scene hearing (synthetic), grabs the camera, asks the camera model and posts the alert.
 Also checks it keeps going when a drive gets no acknowledgment and when the alert can't be posted."""
+import base64
 import os
 import sys
 import types
@@ -13,6 +14,7 @@ from soniq.scene import FloorPlan
 ROOT = os.path.dirname(os.path.dirname(__file__))
 SCENE = os.path.join(ROOT, "scenes", "soniq_home.json")
 MODEL = os.path.join(ROOT, "models", "yamnet.tflite")
+CLOSE_UP_SAYS = "A small red box with a white light is on the wall by the door."
 pytestmark = pytest.mark.skipif(not os.path.exists(MODEL), reason="YAMNet model not downloaded")
 
 
@@ -21,13 +23,15 @@ class FakeSim:
     within 30 cm of anything (footprint only, whatever the height) with an answer that has no action id."""
 
     def __init__(self, start, drop_ack_every=0, alert_fails=False, hidden=(), empty_poses=0,
-                 thing=None, mount="works", loading=0, model="works", says="A wet floor under an open sink cabinet, about half a metre ahead."):
+                 thing=None, mount="works", loading=0, model="works", close_up="works",
+                 says="A wet floor under an open sink cabinet, about half a metre ahead."):
         self.plan, self.hidden, self.refusals = FloorPlan.load(SCENE), list(hidden), 0
         self.pos, self.yaw, self.frames = np.asarray(start, float), 0.0, []
         self.drives, self.alerts, self.runs = 0, [], []
         self.empty_poses = empty_poses
         self.thing, self.mount, self.aim, self.aims = thing, mount, (0.0, 0.0), []  # (x, y, height, colour) to photograph
         self.loading, self.loading_answers, self.says = loading, 0, says  # drives it turns down while it is still loading
+        self.close_up = close_up  # the workflow that gets the same picture
         self.model, self.asked = model, []  # what the camera model was sent: (picture, prompt)
         self.drop_ack_every, self.alert_fails = drop_ack_every, alert_fails
 
@@ -135,28 +139,46 @@ def fake_sdk(sim: FakeSim):
 
         def run(self, *, image, prompt, structured_task):
             sim.asked.append((image, prompt))
+            sim.charged = sim.config.workspace_id
             if sim.model == "error":
                 raise RuntimeError("model unavailable")
             return types.SimpleNamespace(status="completed", output=sim.says if sim.model == "works" else None)
 
     class Workflow:
+        def __init__(self, slug):
+            self.slug = slug
+
         def trigger(self, params=None):
-            sim.runs.append(params)
+            sim.runs.append((self.slug, params))
             sim.aim_when_asked = sim.aim
+            if self.slug == "earbot/workflows/soniq-close-up":
+                if sim.close_up == "inactive":
+                    raise RuntimeError("workflow is not active")
+                run = Run()
+                run.uuid = "close-up"
+                run.status = "error" if sim.close_up == "not saved" else "success"
+                return run
             return Run()
 
     class Cyberwave:
         def __init__(self, mode="live"):
             sim.mode, self.mqtt = mode, Mqtt()
-            step = lambda at, out: types.SimpleNamespace(started_at=at, output_data=out)  # noqa: E731
+            step = lambda at, out, ok="success": types.SimpleNamespace(started_at=at, output_data=out, status=ok)  # noqa: E731
             steps = [step(1, [{"params": {"prompt": "Describe what is directly ahead"}}]),
                      step(2, [{"data": {"metadata": {"analysis": {"result": "Waiting for the camera model."}}}}]),
                      step(3, [{"data": {"metadata": {"analysis": {
                          "prompt": "Describe what is directly ahead",
                          "result": sim.says}}}}])]
+            close_up = [step(1, [{"params": {"prompt": "Describe what is directly ahead"}}]),
+                        step(2, [{"result": "NO PICTURE. I can't see one here." if sim.close_up == "no picture" else CLOSE_UP_SAYS}]),
+                        step(3, [{"result": "The picture could not be saved"}], "error") if sim.close_up == "not saved"
+                        else step(3, [{"attachment_uuid": "a-1"}])]
             self.api = types.SimpleNamespace(src_app_api_workflows_get_workflow_execution=lambda wf, run:
-                                             types.SimpleNamespace(node_executions=steps))
-            self.workflows = types.SimpleNamespace(get=lambda slug: Workflow())
+                                             types.SimpleNamespace(node_executions=close_up if run == "close-up" else steps))
+            self.workflows = types.SimpleNamespace(get=lambda slug: Workflow(slug))
+            self.config = types.SimpleNamespace(workspace_id=None)
+            self.environments = types.SimpleNamespace(get=lambda slug: types.SimpleNamespace(workspace_uuid="workspace-of-" + slug))
+            sim.config = self.config
             self.models = types.SimpleNamespace(playground=lambda slug: Model(slug))
 
         def twin(self, twin_id=None, environment_id=None):
@@ -165,7 +187,7 @@ def fake_sdk(sim: FakeSim):
     return types.SimpleNamespace(Cyberwave=Cyberwave)
 
 
-def run_once(monkeypatch, sound="slow_leak", start=None, **simkw):
+def run_once(monkeypatch, sound="slow_leak", start=None, look_workflow="earbot/workflows/soniq-look", **simkw):
     from soniq.backends.cyberwave import CyberwaveRobot
     from soniq.brain import Brain
     from soniq.classify import SoundNamer
@@ -175,7 +197,7 @@ def run_once(monkeypatch, sound="slow_leak", start=None, **simkw):
     monkeypatch.setitem(sys.modules, "cyberwave", fake_sdk(sim))
     robot = CyberwaveRobot(plan, rover="earbot/twins/rover-grounded", mic="earbot/twins/mic-array",
                            environment="earbot/envs/earbot-lab", ears="scene", scene_path=SCENE,
-                           sound=sound, settle_s=0, camera_wait_s=0.05, ready_wait_s=0.5, look_workflow="earbot/workflows/soniq-look", log=lambda m: None)
+                           sound=sound, settle_s=0, camera_wait_s=0.05, ready_wait_s=0.5, look_workflow=look_workflow, log=lambda m: None)
     rep = Brain(robot, plan, namer=SoundNamer(MODEL), log=lambda m: None).run()
     return sim, robot, rep
 
@@ -323,17 +345,45 @@ def test_the_camera_model_gets_the_picture_that_is_in_the_alert(monkeypatch):
     assert "zoomed-in" in sim.asked[0][1]
 
 
+def test_the_model_call_names_the_workspace_of_the_scene(monkeypatch):
+    """Dec 24 2026: with no workspace named, Cyberwave refused it over a balance that wasn't this workspace's."""
+    sim, robot, rep = run_once(monkeypatch)
+    assert sim.charged == "workspace-of-earbot/envs/earbot-lab"
+    assert sim.config.workspace_id is None  # only for that call
+
+
 @pytest.mark.parametrize("model", ["error", "silent"])
-def test_backup_words_say_they_are_about_a_wider_view(monkeypatch, model):
-    sim, robot, rep = run_once(monkeypatch, sound="fire_alarm", thing=(0.8, -2.88, 1.2, RED), model=model)
-    assert "just below the middle" in sim.runs[-1]["prompt"]
+@pytest.mark.parametrize("close_up", ["works", "not saved"])
+def test_the_same_close_up_goes_through_the_workflow_when_the_model_fails(monkeypatch, model, close_up):
+    sim, robot, rep = run_once(monkeypatch, sound="fire_alarm", thing=(0.8, -2.88, 1.2, RED), model=model, close_up=close_up)
+    (slug, sent), = sim.runs  # the wider view isn't asked for
+    assert slug == "earbot/workflows/soniq-close-up"
+    assert base64.b64decode(sent["frames"][0]["image_base64"]) == robot.last_picture
+    assert sent["picture"] == "data:image/jpeg;base64," + sent["frames"][0]["image_base64"]
+    assert "zoomed-in" in sent["prompt"] and "smoke alarm" in sent["prompt"]
+    assert rep.camera_aim and rep.camera == CLOSE_UP_SAYS
+
+
+@pytest.mark.parametrize("close_up", ["inactive", "no picture"])
+def test_no_words_when_nothing_described_this_picture(monkeypatch, close_up):
+    sim, robot, rep = run_once(monkeypatch, sound="fire_alarm", thing=(0.8, -2.88, 1.2, RED), model="error", close_up=close_up,
+                               look_workflow=None)
+    assert rep.camera is None and robot.last_picture
+
+
+@pytest.mark.parametrize("model", ["error", "silent"])
+@pytest.mark.parametrize("close_up", ["inactive", "no picture"])
+def test_backup_words_say_they_are_about_a_wider_view(monkeypatch, model, close_up):
+    sim, robot, rep = run_once(monkeypatch, sound="fire_alarm", thing=(0.8, -2.88, 1.2, RED), model=model, close_up=close_up)
+    slug, sent = sim.runs[-1]
+    assert slug == "earbot/workflows/soniq-look" and "just below the middle" in sent["prompt"]
     assert sim.aim_when_asked == pytest.approx((rep.camera_aim["pan"], rep.camera_aim["tilt"]), abs=1)  # still aimed
     assert rep.camera.startswith("In the wider view, not this close-up: ") and "sink" in rep.camera
     assert sim.aim == (0.0, 0.0)
 
 
 def test_backup_without_a_close_up_describes_the_same_view(monkeypatch):
-    sim, robot, rep = run_once(monkeypatch, model="error")
+    sim, robot, rep = run_once(monkeypatch, model="error", close_up="inactive")
     assert rep.camera_aim is None and rep.camera.startswith("A wet floor")
 
 

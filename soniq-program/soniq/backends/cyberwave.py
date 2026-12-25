@@ -10,6 +10,7 @@ Hearing has two modes:
 """
 from __future__ import annotations
 
+import base64
 import collections
 import os
 import threading
@@ -34,6 +35,8 @@ HIGH = 25.0  # anything seen higher than this is worth looking up for
 PAN_MAX = 20.0
 
 LOOK_MODEL = "openai/models/gpt-54-nano"  # Cyberwave's catalog name for GPT-5.4 Nano
+CLOSE_UP_WORKFLOW = "earbot/workflows/soniq-close-up"
+NO_PICTURE = " If there is no picture with this message, answer only: NO PICTURE."
 ZOOMED = (" The picture is a zoomed-in part of the camera's view, with what Soniq turned to near the middle, "
           "so what is near the middle matters most.")
 WIDEST = 115.0  # how wide a picture may get to fit a whole piece of furniture, in degrees
@@ -47,7 +50,8 @@ class CyberwaveRobot:
                  ears: str = "scene", scene_path: Optional[str] = None, sound: Optional[str] = None,
                  look_workflow: Optional[str] = None, mic_sensor: Optional[str] = None,
                  nav_timeout_s: float = 30.0, settle_s: float = 0.15, camera_wait_s: float = 5.0,
-                 ready_wait_s: float = 45.0, look_model: Optional[str] = LOOK_MODEL, log=print):
+                 ready_wait_s: float = 45.0, look_model: Optional[str] = LOOK_MODEL,
+                 close_up_workflow: Optional[str] = CLOSE_UP_WORKFLOW, log=print):
         from cyberwave import Cyberwave  # imported here so offline use needs no SDK
 
         self.plan, self.log, self.nav_timeout_s, self.settle_s = plan, log, nav_timeout_s, settle_s
@@ -56,7 +60,9 @@ class CyberwaveRobot:
         self.rover = self.cw.twin(twin_id=rover, environment_id=environment)
         self.mic_id, self.mic_sensor = mic, mic_sensor
         self.look_workflow = look_workflow
-        self.look_model = look_model  # describes the very picture the person gets; the workflow is the backup
+        # who describes the picture, in this order: the model and the close-up workflow get the very picture the person
+        # gets, and the look workflow takes its own wider one
+        self.look_model, self.close_up_workflow = look_model, close_up_workflow
         self.camera_wait_s = camera_wait_s
         self.ready_wait_s = ready_wait_s  # how long to keep asking while the sim is still loading
         self.camera_aim: Optional[dict] = None  # how the last picture was aimed
@@ -390,12 +396,22 @@ class CyberwaveRobot:
     def _describe(self, prompt: str, picture) -> Optional[str]:
         """What the camera model says about `picture`, the one that goes in the alert."""
         if picture is None:
-            if self.look_model or self.look_workflow:
+            if self.look_model or self.close_up_workflow or self.look_workflow:
                 self.log("camera description skipped: no camera frame (is the sim running?)")
             return None
-        said = self._ask_model(prompt + (ZOOMED if self.camera_aim else ""), picture)
+        ask = prompt + (ZOOMED if self.camera_aim else "")
+        said = self._ask_model(ask, picture)
+        if said is None and self.close_up_workflow:
+            self.log("camera description: sending the picture through the close-up workflow instead")
+            b64 = base64.b64encode(picture).decode("ascii")
+            said = self._ask_workflow(self.close_up_workflow, {"prompt": ask + NO_PICTURE, "frames": [{"image_base64": b64}],
+                                                               "picture": "data:image/jpeg;base64," + b64})
+            if said and "NO PICTURE" in said.upper():
+                self.log("camera description: the picture didn't reach the model")
+                said = None
         if said is None and self.look_workflow:
-            said = self._ask_workflow(prompt + self._where_to_look())
+            self.log("camera description: asking the Soniq look workflow for its own wider view instead")
+            said = self._ask_workflow(self.look_workflow, {"prompt": prompt + self._where_to_look()})
             if said and self.camera_aim:  # it saw the whole view, so don't pass that off as the close-up
                 said = WIDER + said
         return said
@@ -404,7 +420,13 @@ class CyberwaveRobot:
         """Send the model this exact picture."""
         if not self.look_model:
             return None
+        config = getattr(self.cw, "config", None)
+        workspace = getattr(config, "workspace_id", None)
         try:
+            if config is not None and not workspace:
+                # A shared model isn't in anyone's workspace, so say whose this is: the one that holds the scene. Without
+                # it, Cyberwave refused the call on Dec 24 2026 over a balance that wasn't this workspace's.
+                config.workspace_id = getattr(self.cw.environments.get(self.environment), "workspace_uuid", None)
             answer = self.cw.models.playground(self.look_model).run(image=picture, prompt=prompt, structured_task="free")
             out = getattr(answer, "output", None)
             said = out.strip() if isinstance(out, str) else _first_text(out)
@@ -413,21 +435,22 @@ class CyberwaveRobot:
             self.log(f"camera description: no text from the model ({getattr(answer, 'status', 'no status')})")
         except Exception as e:
             self.log(f"camera description: couldn't ask the model ({e})")
+        finally:
+            if config is not None:
+                config.workspace_id = workspace
         return None
 
-    def _ask_workflow(self, prompt: str) -> Optional[str]:
-        """The backup: a Cyberwave workflow that takes its own picture through the whole lens and describes that."""
-        self.log("camera description: asking the Soniq look workflow instead")
+    def _ask_workflow(self, workflow: str, params: dict) -> Optional[str]:
+        """Run a Cyberwave workflow that asks the camera model, and return its words."""
         said = None
         try:
-            wf = self.cw.workflows.get(self.look_workflow)
-            run = wf.trigger(params={"prompt": prompt})
+            run = self.cw.workflows.get(workflow).trigger(params=params)
             t0 = time.time()
             while not run.is_terminal and time.time() - t0 < 60:
                 time.sleep(2); run = run.refresh()
-            if run.status in ("success", "completed"):
-                # the run's own result stays empty: the text is in the output of the steps
-                said = _first_text(run.result) or self._said_in_steps(run)
+            # The run's own result stays empty: the text is in the output of the steps. It counts even when a later step,
+            # like saving the picture, went wrong.
+            said = self._said_in_steps(run)
             if said is None:
                 self.log(f"camera description: workflow ended {run.status} {run.error or ''}".strip())
         except Exception as e:
@@ -438,7 +461,7 @@ class CyberwaveRobot:
         """The camera model's answer, from the output of the workflow's steps (last step first)."""
         full = self.cw.api.src_app_api_workflows_get_workflow_execution(run.workflow_id, run.uuid)
         for step in reversed(sorted(full.node_executions or [], key=lambda n: str(n.started_at))):
-            text = _find_answer(step.output_data)
+            text = _find_answer(step.output_data) if step.status in ("success", "completed") else None
             if text:
                 return text
         return None

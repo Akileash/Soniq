@@ -54,7 +54,7 @@ def cmd_offline(a) -> int:
 
 
 def cmd_run(a) -> int:
-    from .backends.cyberwave import LOOK_MODEL, CyberwaveRobot
+    from .backends.cyberwave import CLOSE_UP_WORKFLOW, LOOK_MODEL, CyberwaveRobot
     from .brain import Brain
     from .scene import FloorPlan
 
@@ -72,6 +72,7 @@ def cmd_run(a) -> int:
         sound=a.sound,
         look_workflow=os.environ.get("SONIQ_LOOK_WORKFLOW") or None,
         look_model=os.environ.get("SONIQ_LOOK_MODEL") or LOOK_MODEL,
+        close_up_workflow=os.environ.get("SONIQ_CLOSE_UP_WORKFLOW", CLOSE_UP_WORKFLOW) or None,
         mic_sensor=os.environ.get("SONIQ_MIC_SENSOR") or None,
         log=_say,
     )
@@ -84,7 +85,7 @@ def cmd_run(a) -> int:
 
 
 def _robot_settings() -> dict:
-    from .backends.cyberwave import LOOK_MODEL
+    from .backends.cyberwave import CLOSE_UP_WORKFLOW, LOOK_MODEL
 
     return dict(
         rover=os.environ.get("SONIQ_ROVER", "earbot/twins/rover-grounded"),
@@ -94,6 +95,7 @@ def _robot_settings() -> dict:
         scene_path=SCENE,
         look_workflow=os.environ.get("SONIQ_LOOK_WORKFLOW") or None,
         look_model=os.environ.get("SONIQ_LOOK_MODEL") or LOOK_MODEL,
+        close_up_workflow=os.environ.get("SONIQ_CLOSE_UP_WORKFLOW", CLOSE_UP_WORKFLOW) or None,
         mic_sensor=os.environ.get("SONIQ_MIC_SENSOR") or None,
     )
 

@@ -43,16 +43,19 @@ def run_checks(cfg: dict, sound: Optional[str] = None) -> list[dict]:
             "Start the simulation; the camera only streams while it runs.")
     except Exception as e:
         add("Camera", False, f"no frame: {e}", "Start the simulation; the camera only streams while it runs.")
-    wf_id = cfg.get("look_workflow")
-    if wf_id:
+    # the camera model comes first, so these are backups for the words in the alert
+    for name, key, var in (("Soniq close-up", "close_up_workflow", "SONIQ_CLOSE_UP_WORKFLOW"),
+                           ("Soniq look", "look_workflow", "SONIQ_LOOK_WORKFLOW")):
+        wf_id = cfg.get(key)
+        if not wf_id:
+            add(f"{name} workflow", True, f"turned off ({var} is empty)")
+            continue
         try:
             wf = cw.workflows.get(wf_id)
-            add("Soniq look workflow", wf.is_active, f"{wf.name or wf_id}: {'active' if wf.is_active else 'inactive'}",
-                "In Cyberwave, open the Soniq look workflow and switch it to Active (back to Inactive after).")
+            add(f"{name} workflow", wf.is_active, f"{wf.name or wf_id}: {'active' if wf.is_active else 'inactive'}",
+                f"In Cyberwave, open the {name} workflow and switch it to Active (back to Inactive after).")
         except Exception as e:
-            add("Soniq look workflow", False, f"not found: {e}", "Check SONIQ_LOOK_WORKFLOW in .env.")
-    else:
-        add("Soniq look workflow", False, "not set, so no camera description", "Set SONIQ_LOOK_WORKFLOW in .env.")
+            add(f"{name} workflow", False, f"not found: {e}", f"Check {var} in .env.")
     if cfg.get("ears") == "scene":
         add("Hearing", True, "scene hearing (synthetic): pick the same sound in the app as the speaker you turned on")
     else:
