@@ -4,7 +4,7 @@
 
 **What it changes:** only which spot to drive to, when to listen again, and when to stop. **What stays the same:** waiting for a sound, driving around furniture, naming the sound with YAMNet, turning to face it, the picture, the phone app, the reports.
 
-**What it looks at:** how loud each stop was, which way the 16 mics heard the sound, how much of it was the new sound rather than the room's own hum, and the floor plan. It never gets the sound's position. In training, the score does use it.
+**What it looks at:** how loud each stop was, which way the 16 mics heard the sound, how much of it was the new sound rather than the room's own hum, and the floor plan. It never gets the sound's position. In training, the score does use it. It trained in dry homes, so at a puddle the rules decide when it's close enough.
 
 **Safety net:** it can only pick spots the floor plan says are free, and every drive goes through the same checks. If it gets stuck, the rules take over from where the rover stands, and the report says so (`planner_note`).
 
@@ -29,6 +29,8 @@ Training uses homes 0 to 3,999 and made-up sounds. The comparison uses homes fro
 
 ## Results (offline, synthetic hearing)
 
+Measured on Dec 24 2026, before Soniq learned to keep off water. The 300 homes haven't been run again since.
+
 | Test | Rules | Learned planner |
 |---|---|---|
 | 300 random homes it never saw: found the sound | 207 | 285 |
@@ -42,4 +44,4 @@ Focused hearing alone doesn't explain it: on 150 of those homes the plain rules 
 
 In the Cyberwave sim, the whole program with `SONIQ_PLANNER=rl` reached all four sounds, one run each (Dec 24 2026).
 
-One end-to-end test (`slow_leak`) wants the rover within 0.40 m. With `SONIQ_PLANNER=rl` it stops at 0.41 m, so that test only passes with the rules.
+All the tests pass with both planners. The two water sounds are now allowed a longer distance, because Soniq stops at the water's edge: with `SONIQ_PLANNER=rl` the rover's edge stays at least 16 cm from the puddles over the whole drive (24 offline runs).

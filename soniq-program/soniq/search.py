@@ -13,6 +13,8 @@ import numpy as np
 
 from .scene import FloorPlan
 
+WATERSIDE_M = 1.6  # metres to the sound that still count as there, when only water keeps it from going closer
+
 
 @dataclass
 class Step:
@@ -242,7 +244,9 @@ class BearingSearch(LoudnessSearch):
         if not e or e["used"] < 3 or e["spread_m"] > 0.3:
             return False
         src = np.array([e["x"], e["y"]])
-        if np.linalg.norm(src - here) > self.near_m or self.plan.walls_crossed(here, src) or self.plan.at_doorway(src):
+        # water keeps it further away: at the water's edge is as close as it may get
+        near = self.near_m if not self.plan.water_stops(here, src) else WATERSIDE_M
+        if np.linalg.norm(src - here) > near or self.plan.walls_crossed(here, src) or self.plan.at_doorway(src):
             return False
         pts = [t for t in res.track if t.kind != "via"][-6:]
         far = np.log10([max(0.25, float(np.linalg.norm(src - np.asarray(t.position)))) for t in pts])
@@ -250,6 +254,12 @@ class BearingSearch(LoudnessSearch):
             return False
         rise = -float(np.polyfit(far, [t.level_db for t in pts], 1)[0])  # dB per tenfold; 20 in the open
         return rise >= 13.0
+
+    def _blocked(self, here, heading) -> str:
+        ahead = np.asarray(here, float) + np.array([np.cos(heading), np.sin(heading)])
+        if self.plan.water_stops(here, ahead):
+            return "the sound is just past water it won't drive through"
+        return "the sound is just past furniture or a wall it can't drive through"
 
     def _stop(self, target, kind, res):
         here, lv = self._move_and_listen(target, kind, res)
@@ -260,6 +270,32 @@ class BearingSearch(LoudnessSearch):
         if here2 is None:
             return None, None, None
         return here2, lv, self._last_b
+
+    def _aside(self, here, b):
+        """A way to a spot about a metre to the side of the direction it hears, or [] if there is none."""
+        best = None
+        for ang in (b.deg + 90, b.deg - 90, b.deg + 120, b.deg - 120):
+            for far in (1.2, 0.9):
+                spot = here + far * np.array([np.cos(np.radians(ang)), np.sin(np.radians(ang))])
+                if not self.plan.free(spot) or (best is not None and far <= best[0]):
+                    continue
+                way = [tuple(spot)] if self.plan.segment_free(here, spot, margin=-0.05) else self.plan.plan(tuple(here), tuple(spot))
+                legs = np.vstack([here, np.asarray(way, float)]) if way else np.empty((0, 2))
+                if len(legs) and np.linalg.norm(np.diff(legs, axis=0), axis=1).sum() < 1.6 * far:
+                    best = (far, way)
+        return best[1] if best else []
+
+    def _listen_aside(self, here, lv, b, res):
+        """It sounds like water, somewhere along this direction. Before driving that way, listen from the side to hear
+        how far off it is."""
+        if not self.plan.look_aside or b is None or b.confidence < self.trust:
+            return here, lv, b
+        way = self._aside(here, b)
+        for p in way[:-1]:
+            pos = self.go(tuple(p))
+            res.track.append(Step((float(pos[0]), float(pos[1])), float("nan"), "via"))
+        got = self._stop(tuple(way[-1]), "probe", res) if way else (None, None, None)
+        return (here, lv, b) if got[0] is None else got
 
     def _far_side(self, here, b, res):
         """The way is blocked. Is the sound at that furniture, or beyond it? Along one line of approach the directions
@@ -273,23 +309,14 @@ class BearingSearch(LoudnessSearch):
         left = self._left(here)
         if wide >= 40 and left is not None and left < 1.2:
             return here, lv, b, []  # heard from clearly different sides, and it's right here
-        best = None
-        for ang in (b.deg + 90, b.deg - 90, b.deg + 120, b.deg - 120):
-            for far in (1.2, 0.9):
-                spot = here + far * np.array([np.cos(np.radians(ang)), np.sin(np.radians(ang))])
-                if not self.plan.free(spot) or (best is not None and far <= best[0]):
-                    continue
-                way = [tuple(spot)] if self.plan.segment_free(here, spot, margin=-0.05) else self.plan.plan(tuple(here), tuple(spot))
-                legs = np.vstack([here, np.asarray(way, float)]) if way else np.empty((0, 2))
-                if len(legs) and np.linalg.norm(np.diff(legs, axis=0), axis=1).sum() < 1.6 * far:
-                    best = (far, way)
-        if best is None:
+        way = self._aside(here, b)
+        if not way:
             return here, lv, b, []
         was, first = here, b
-        for p in best[1][:-1]:
+        for p in way[:-1]:
             pos = self.go(tuple(p))
             res.track.append(Step((float(pos[0]), float(pos[1])), float("nan"), "via"))
-        got = self._stop(tuple(best[1][-1]), "probe", res)
+        got = self._stop(tuple(way[-1]), "probe", res)
         if got[0] is None:
             return here, lv, b, []
         here, lv, b = got
@@ -313,6 +340,7 @@ class BearingSearch(LoudnessSearch):
         here = np.asarray(start, float)
         lv, b = self.hear()
         res.track.append(self._step(here, lv, "start", b))
+        here, lv, b = self._listen_aside(here, lv, b, res)
         best, stall, moves, step, last_dir, swung, excused, swings, stuck = lv, 0, 0, self.step_m, None, False, 0, 0, 0
         went_round = False
         while moves < self.max_moves:
@@ -373,7 +401,7 @@ class BearingSearch(LoudnessSearch):
                             res.stopped_because = "it's right by the sound"
                             return res
                         continue
-                res.stopped_because = "the sound is just past furniture or a wall it can't drive through"
+                res.stopped_because = self._blocked(here, heading)
                 break
             prev_dir = last_dir
             stuck = stuck + 1 if np.linalg.norm(nxt[0] - here) < 0.12 else 0
@@ -383,7 +411,7 @@ class BearingSearch(LoudnessSearch):
                 res.stopped_because = "it's right by the sound"
                 return res
             if stuck >= 2:
-                res.stopped_because = "the sound is just past furniture or a wall it can't drive through"
+                res.stopped_because = self._blocked(here, heading)
                 break
             steady = (b is not None and b.confidence >= self.trust and prev_dir is not None
                       and abs((b.deg - prev_dir + 180) % 360 - 180) <= 90 and not swung)

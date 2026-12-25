@@ -16,18 +16,24 @@ It isn't trained on a list of sounds. A smoke alarm, a leak and a crying baby al
 |---|---|---|
 | 1 | **Hear** | Learns how loud the room is, then reacts to anything 10 dB louder |
 | 2 | **Find the direction** | Runs SRP-PHAT on the 16-mic array: the phase-only cross-correlation of all 120 mic pairs, scanned over 360 degrees, using the real mic layout of the Cyberwave mic-array twin |
-| 3 | **Follow** | Heads where the sound comes from, around furniture, with big steps while it's far and smaller ones as it gets loud. If the sim is still loading and turns a drive down, Soniq waits and asks again for up to 45 seconds. If the direction is unclear it probes for the louder side. It stops once the directions cross less than 0.8 m away and it's getting louder the way it should near a source. If they don't cross clearly, it stops when the direction swings round and it's no longer getting louder |
+| 3 | **Follow** | Heads where the sound comes from, around furniture, with big steps while it's far and smaller ones as it gets loud. If the sim is still loading and turns a drive down, Soniq waits and asks again for up to 45 seconds. If the direction is unclear it probes for the louder side. It stops once the directions cross less than 0.8 m away (up to 1.6 m when water is in the way) and it's getting louder the way it should near a source. If they don't cross clearly, it stops when the direction swings round and it's no longer getting louder |
 | 4 | **Name** | Asks YAMNet, Google's open sound model (521 everyday sounds), what it's hearing, using the clips from the loudest spots |
 | 5 | **Look** | Turns to face the sound, from about 1 m away (1.4 m for alarms, which hang high on a wall) and on the long side of any furniture the sound is in. Then it turns the camera itself toward the sound, takes a close-up, tells a vision model what it heard, and asks what in the picture could be making that sound |
 | 6 | **Report** | Pops up on your phone with the picture, posts an alert in Cyberwave, and saves the run |
 
-The floor plan is only used to avoid bumping into things and to pick a clear spot for the picture. Soniq is never told which sound is playing or where.
+The floor plan is only used to avoid bumping into things, to keep off puddles and to pick a clear spot for the picture. Soniq is never told which sound is playing or where.
 
 In the phone app you can watch it decide: the direction it hears shows on the camera view and on a small radar, and each stop gets a line like "Heard it 34° left, 94% sure · sounds like crying, sobbing".
 
 **Aiming the camera.** The mic array is flat, so it hears which way a sound comes from but not how high it is. Soniq gets the height from the picture instead. It tips the camera down 8° for one wide look and checks the strip of the picture in the sound's direction for something that stands out in colour from what's around it, like a red box on a white wall or a puddle on a wooden floor. It expects alarms, bells and sirens to be up high and everything else near the floor, because of what YAMNet called the sound, and then turns the camera mount there. The picture you get is a close-up cut from that view: 45° wide, or 95° for something on the floor, since a spill spreads out and the thing it comes from is next to it. If nothing stands out, you get a wider view toward the sound, and if the sound is at a piece of furniture, like a crib, it's wide enough to get the whole piece in. The camera goes back to straight ahead afterwards. If it doesn't turn (Soniq compares the pictures before and after to check), you get the plain picture straight ahead.
 
 **What the camera model is asked.** It gets the exact picture you get in the alert, so the words fit it. If that call fails, Soniq sends the same picture through the **Soniq close-up** workflow in Cyberwave. If that fails too, the **Soniq look** workflow takes its own picture through the whole lens, and the alert then says "In the wider view, not this close-up". The model also gets YAMNet's names for the sound and how sure YAMNet was, as a hint only. It's asked to describe only what it can see, and to say "I can't see what's making the sound" when that's the case. For an unclear sound it's told that Soniq couldn't tell. One picture can't show that everything is fine, so if the model still says "nothing looks wrong", Soniq leaves that part out of the alert.
+
+**Keeping dry.** Driving through a puddle would ruin the rover, so Soniq treats water as a place it may never go, on the way as well as at the stop.
+
+- **Puddles on the floor plan:** the middle of the rover plans to stay 32 cm from their edge, and the rover reaches 15 cm. It stops at the water's edge and takes the picture from there. The puddles come from the scene's layout (`water` in `scenes/soniq_home.json`); Soniq doesn't spot them with its camera.
+- **Water it only hears:** when YAMNet says the sound is water and the floor plan shows none there, Soniq listens from the side to work out how far off it is, then keeps the middle of the rover about 1.2 m from where the sound could be. This needs the sound to be recognized as water first, and a quiet drip often isn't until the rover is close, so it can't promise to miss a puddle that isn't on the floor plan.
+- **Last check:** before each drive, the robot itself refuses one that would bring its edge within 5 cm of water.
 
 **Sound map.** As it goes, Soniq draws its own map from what it heard: a dot for each stop (darker is louder), a line for the direction the array heard, and a ring where those lines cross. That crossing is a least-squares triangulation from its own measurements. For the baby, the lines first cross at the bedroom doorway, which is where the cry comes out; once Soniq is through the door, it only counts what it hears inside. The map doesn't show walls: Soniq has no camera or lidar mapping, and it drives around furniture using the scene's layout.
 
@@ -87,16 +93,16 @@ The leak, pipe and baby are recorded, public-domain (CC0) sounds. The fire alarm
 
 ## Results so far
 
-Offline test home (synthetic acoustics), 8 runs per sound, Dec 23 2026. "Found" means it stopped within 0.8 m of the sound with no wall in between. "Aimed" means the camera then faced within 25° of the sound from under 1.8 m, with no wall in between. Raw numbers: `docs/offline-benchmark-direction.json` and `docs/offline-benchmark-loudness.json`, made by `scripts/benchmark.py`.
+Offline test home (synthetic acoustics), 8 runs per sound, Dec 24 2026. "Found" means it stopped within 0.8 m of the sound, or at the water's edge within 1.6 m of it, with no wall in between. "Aimed" means the camera then faced within 25° of the sound from under 1.8 m, with no wall in between. Raw numbers: `docs/offline-benchmark-direction.json` and `docs/offline-benchmark-loudness.json`, made by `scripts/benchmark.py`.
 
 | Sound | Direction + loudness: found | Aimed | Median trip | Loudness only: found | Aimed | Median trip |
 |---|---|---|---|---|---|---|
 | Fire alarm | 8 of 8 | 8 of 8 | 4 stops, 3.6 m | 8 of 8 | 8 of 8 | 24 stops, 9.1 m |
-| Burst pipe | 8 of 8 | 8 of 8 | 6 stops, 5.4 m | 8 of 8 | 8 of 8 | 34 stops, 20.1 m |
-| Slow leak | 8 of 8 | 8 of 8 | 5 stops, 4.0 m | 8 of 8 | 8 of 8 | 58 stops, 26.9 m |
-| Crying baby | 8 of 8 | 8 of 8 | 7 stops, 4.5 m | 4 of 8 | 0 of 8 | 46 stops, 16.6 m |
+| Burst pipe | 8 of 8 | 8 of 8 | 6 stops, 5.4 m | 8 of 8 | 8 of 8 | 65 stops, 28.0 m |
+| Slow leak | 8 of 8 | 8 of 8 | 6 stops, 5.4 m | 8 of 8 | 8 of 8 | 58 stops, 26.0 m |
+| Crying baby | 8 of 8 | 8 of 8 | 7 stops, 4.5 m | 5 of 8 | 0 of 8 | 53 stops, 17.3 m |
 
-Hearing the direction cuts the stops to about a sixth or less, and the distance driven to 40% or less. It also gets the baby through the doorway every time. With direction finding, YAMNet gave the same label on every run of a sound: Smoke detector for the alarm, Drip for the leak and the burst pipe, Baby cry for the baby.
+Hearing the direction cuts the stops to about a sixth or less, and the distance driven to 40% or less. It also gets the baby through the doorway every time. With direction finding, YAMNet's label fit on every run: Smoke detector for the alarm, Drip for the leak, Drip or Water tap for the burst pipe, Baby cry for the baby. Over all of those drives, the rover's edge never came closer than 17 cm to a puddle. Before this rule it drove up to 35 cm into the burst pipe's.
 
 ## What's real and what isn't
 

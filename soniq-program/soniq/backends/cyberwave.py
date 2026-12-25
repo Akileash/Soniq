@@ -149,6 +149,11 @@ class CyberwaveRobot:
             aim = np.array([x, y]) + gap / dist * STOPS_SHORT_M
             if self.plan.segment_free(before, aim, margin=-0.05) and self.plan.free(aim):
                 x, y = float(aim[0]), float(aim[1])
+            if not self.plan.stays_dry(before, (x, y)):  # the last word on every drive, whoever planned it
+                x, y = float(target[0]), float(target[1])
+                if not self.plan.stays_dry(before, (x, y)):
+                    self.log(f"not driving to ({x:.2f}, {y:.2f}): water in the way")
+                    return self._pos
         if face is not None:
             to = np.asarray(face, float) - np.asarray(target, float)[:2]
         else:

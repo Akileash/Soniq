@@ -29,6 +29,9 @@ class LearnedSearch(BearingSearch):
     def _drive(self, here, spot, res):
         """Drive to the spot on a checked path. Returns the new position, or None if it couldn't."""
         way, cur = self.plan.plan(tuple(here), tuple(spot)), np.asarray(here, float)
+        if way and self.plan.look_aside:  # it sounds like water and could be close: no long drives until it knows
+            first = np.asarray(way[0], float) - cur
+            way = [tuple(cur + first * min(1.0, self.step_m / max(1e-6, float(np.linalg.norm(first)))))]
         for p in way:
             if not self.plan.segment_free(cur, p, margin=-0.05):
                 return None
@@ -52,6 +55,9 @@ class LearnedSearch(BearingSearch):
         lv, b = self.hear()
         res.track.append(self._step(here, lv, "start", b))
         heard.append((here[0], here[1], lv, b, self.share()))
+        here, lv, b = self._listen_aside(here, lv, b, res)
+        if len(res.track) > 1:
+            heard.append((here[0], here[1], lv, b, self.share()))
         while len(heard) <= self.max_stops:
             try:
                 spots, score = self.policy.rank(self.plan, heard, self.floor_db)
@@ -76,4 +82,8 @@ class LearnedSearch(BearingSearch):
             lv, b = self.hear()
             res.track.append(self._step(here, lv, "probe" if c == LISTEN else "step", b))
             heard.append((here[0], here[1], lv, b, self.share()))
+            e = self.where()  # it learned in dry homes, where it could always get closer: at the water's edge it's there
+            if e and self.plan.water_stops(here, (e["x"], e["y"])) and self._arrived(here, res):
+                res.stopped_because = "it's right by the sound"
+                return res
         return self._rules("too many stops", res, here)

@@ -16,6 +16,12 @@ DEFAULT_MODEL = os.environ.get(
 WINDOW = 15_600  # 0.975 s at 16 kHz, YAMNet's input size
 
 
+# YAMNet's names for sounds that mean there could be water on the floor near them
+WATER = {"Water", "Liquid", "Drip", "Pour", "Trickle, dribble", "Gush", "Fill (with liquid)", "Splash, splatter", "Slosh",
+         "Spray", "Gurgling", "Water tap, faucet", "Sink (filling or washing)", "Bathtub (filling or washing)", "Toilet flush",
+         "Pump (liquid)", "Rain", "Raindrop", "Rain on surface", "Stream", "Waterfall"}
+
+
 @dataclass
 class Label:
     name: str

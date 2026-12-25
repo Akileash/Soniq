@@ -13,9 +13,9 @@ from typing import Optional, Protocol
 import numpy as np
 
 from .audio import Detector, level_db
-from .classify import Label, SoundNamer
+from .classify import WATER, Label, SoundNamer
 from .scene import FloorPlan
-from .search import BearingSearch, LoudnessSearch, SearchResult
+from .search import WATERSIDE_M, BearingSearch, LoudnessSearch, SearchResult
 
 
 class Robot(Protocol):
@@ -109,6 +109,7 @@ class Report:
     track: list[dict] = field(default_factory=list)
     looked_from: Optional[tuple[float, float]] = None  # where the picture was taken
     camera_aim: Optional[dict] = None  # how the camera was turned for it (degrees)
+    kept_off_water: bool = False  # it stopped short because water was in the way
     planner: str = "rules"  # who picked the stops: "rules" or "rl" (learned)
     planner_note: str = ""
 
@@ -168,11 +169,21 @@ class Brain:
         self.steps_heard = 0
         self.loudest: list[tuple[float, np.ndarray]] = []  # the clips from the loudest stops, for naming
         self.stops: list[dict] = []  # what it heard where: the sound map
+        self.watery = False  # does it sound like water? Then the floor near the sound could be wet
         self.toward: Optional[tuple[float, float]] = None  # the point the picture should show
         self.room, self.new, self.share = [], None, 1.0  # focused hearing: spectra of the room and of the new sound
 
     def _names(self, clip) -> list[dict]:
         return [{"name": l.name, "score": round(l.score, 3)} for l in self.namer.name(clip)]
+
+    def _mind_water(self, names: list[dict]) -> None:
+        """Once it has sounded like water, keep off the floor around where the sound seems to be."""
+        if not self.watery and any(n["name"] in WATER and n["score"] >= SURE for n in names):
+            self.watery = True
+            self.log("that sounds like water: keeping the rover off the floor around it")
+        if self.watery:
+            heard = [(s["x"], s["y"], s["bearing"], s["db"]) for s in self._heard(self.stops) if s["confidence"] >= 0.35]
+            self.plan.hear_water(heard, self.robot.position())
 
     def listen_level(self) -> float:
         return level_db(self.robot.listen(self.clip_s))
@@ -199,16 +210,15 @@ class Brain:
         self.stops.append({"x": round(float(pos[0]), 2), "y": round(float(pos[1]), 2), "db": round(lv, 1),
                            "bearing": round(b.deg, 1), "confidence": round(b.confidence, 2)})
         est = self._where(self.stops)
+        self._mind_water(top)
         self.phase("following", estimate=est, step={"n": self.steps_heard, "heading": round(float(np.degrees(heading)) % 360, 1), "top": top,"x": round(float(pos[0]), 2), "y": round(float(pos[1]), 2), "db": round(lv, 1),
                                       "bearing": round(b.deg, 1), "confidence": round(b.confidence, 2),
                                       "power": [round(float(v), 2) for v in b.power[::10]]})
         return lv, b
 
-    def _where(self, stops: list[dict]):
-        """Where the heard directions cross. Heard from outside a room, every direction points at its doorway, so
+    def _heard(self, stops: list[dict]) -> list[dict]:
+        """The stops whose direction counts. Heard from outside a room, every direction points at its doorway, so
         once the rover has gone through one, only what it heard from there on counts."""
-        from .array import triangulate
-
         def through_door(s) -> bool:
             u = np.array([np.cos(np.radians(s["bearing"])), np.sin(np.radians(s["bearing"]))])
             for d in self.plan.doorways.values():
@@ -222,7 +232,13 @@ class Brain:
             inside = [s for s in heard if not through_door(s)]
             if heard[-1] in inside:
                 heard = inside
-        return triangulate(heard)
+        return heard
+
+    def _where(self, stops: list[dict]):
+        """Where the heard directions cross."""
+        from .array import triangulate
+
+        return triangulate(self._heard(stops))
 
     @staticmethod
     def _high_up(rep: Report) -> bool:
@@ -235,8 +251,13 @@ class Brain:
             far = high_up  # alarms hang on a wall: from close by, the rover's own microphone housing hides them
         end = np.asarray(rep.end, float)
         src = end
-        if rep.estimate and np.hypot(rep.estimate["x"] - end[0], rep.estimate["y"] - end[1]) < 1.0:
+        near = WATERSIDE_M if rep.kept_off_water else 1.0  # water can keep it further away than that
+        if rep.estimate and np.hypot(rep.estimate["x"] - end[0], rep.estimate["y"] - end[1]) < near:
             src = np.array([rep.estimate["x"], rep.estimate["y"]])
+        elif not rep.estimate and not any(s.get("bearing") is not None for s in rep.track) and self.plan.water_gap(end) < 0.5:
+            # following loudness alone it has no direction, but the loudest dry spot is at the edge of this puddle
+            src = np.array(min(self.plan.water.values(), key=lambda w: np.hypot(w[0] - end[0], w[1] - end[1]) - w[2])[:2])
+            rep.kept_off_water = True
         best, here = None, np.asarray(self.robot.position(), float)
         turn = getattr(self.robot, "turn_to", None)
         last = [s for s in rep.track if s.get("bearing") is not None]
@@ -248,6 +269,17 @@ class Brain:
         if last and src is end:  # no good crossing: point the camera the way it last heard it from there
             th = np.radians(last[-1]["bearing"])
             self.toward = tuple(end + np.array([np.cos(th), np.sin(th)]))
+        if turn and self.plan.maybe_wet and last:  # as near as it may get to water it can only hear: look from here
+            est = rep.estimate
+            if not est or np.hypot(est["x"] - here[0], est["y"] - here[1]) > 2.5:
+                th = np.radians(last[-1]["bearing"])
+                self.toward = tuple(here + np.array([np.cos(th), np.sin(th)]))
+            else:
+                self.toward = (est["x"], est["y"])
+            off = turn(self.toward)
+            rep.looked_from = (round(float(self.robot.position()[0]), 3), round(float(self.robot.position()[1]), 3))
+            self.log(f"keeping off the floor by the water: looking from here ({off:.0f} degrees off)")
+            return
         if turn and self.plan.at_doorway(here):  # looking in from a doorway: face the way the sound comes from
             heard = [s for s in rep.track if s.get("bearing") is not None and np.hypot(s["x"] - here[0], s["y"] - here[1]) < 0.3]
             if heard:
@@ -324,6 +356,8 @@ class Brain:
             self.phase("quiet")
             return rep
         rep.heard_first = self._names(first)
+        self.plan.forget_heard_water()
+        self._mind_water(rep.heard_first)
         self.phase("heard", heard_first=rep.heard_first, level_db=round(float(lv), 1))
         self.log(f"heard something {lv - rep.background_db:+.1f} dB over the room · first guess: "
                  + ", ".join(h["name"] for h in rep.heard_first))
@@ -375,6 +409,10 @@ class Brain:
         rep.level_end_db = round(res.end.level_db, 1)
         rep.end = tuple(round(v, 3) for v in res.end.position)
         rep.stopped_because = res.stopped_because
+        if self.plan.maybe_wet or rep.estimate and self.plan.water_stops(rep.end, (rep.estimate["x"], rep.estimate["y"])):
+            rep.kept_off_water = True
+            if "water" not in rep.stopped_because:
+                rep.stopped_because += ", and it keeps off the water"
         self.log(f"followed it {rep.metres} m in {rep.moves} moves · {rep.level_end_db - rep.level_start_db:+.1f} dB · {res.stopped_because}")
         # 4. name it where it is loudest
         self.phase("naming")

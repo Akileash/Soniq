@@ -1,4 +1,4 @@
-"""The floor plan: where Soniq may drive. Used to avoid bumping into things and to pick a clear spot for the picture, never to find the sound."""
+"""The floor plan: where Soniq may drive. Used to avoid bumping into things, to keep off water and to pick a clear spot for the picture, never to find the sound."""
 from __future__ import annotations
 
 import json
@@ -7,6 +7,10 @@ from dataclasses import dataclass, field
 import numpy as np
 
 Box = tuple[float, float, float, float]  # x_min, y_min, x_max, y_max
+Pool = tuple[float, float, float]  # x, y, radius: water on the floor
+
+NEVER_WET = 0.05  # metres: no drive may bring the rover's edge closer to water than this, whatever the plan says
+UNSEEN_WATER = 0.9  # metres around a water sound that could be wet when the floor plan shows no water there
 
 
 @dataclass
@@ -14,10 +18,14 @@ class FloorPlan:
     bounds: Box
     obstacles: dict[str, Box]
     walls: dict[str, Box]
-    radius: float = 0.2
+    radius: float = 0.2  # how far the middle of the rover stays from everything
+    body: float = 0.15  # how far the rover itself reaches from its middle
     start: tuple[float, float] = (0.0, 0.0)
     z: float = 0.06
     doorways: dict[str, tuple[float, float]] = field(default_factory=dict)  # middle of each open doorway
+    water: dict[str, Pool] = field(default_factory=dict)  # puddles the floor plan shows
+    maybe_wet: list = field(default_factory=list)  # where water could be this run, going by the sound
+    look_aside: bool = False  # it sounds like water and nothing says how far off it is: listen from the side first
     refused: list = field(default_factory=list)  # spots the sim wouldn't drive to this run
 
     @classmethod
@@ -30,10 +38,64 @@ class FloorPlan:
             obstacles={k: tuple(v) for k, v in d.get("obstacles", {}).items()},
             walls={k: tuple(v) for k, v in d.get("walls", {}).items()},
             radius=r.get("radius", 0.2),
+            body=r.get("body", 0.15),
             start=tuple(r.get("start", (0.0, 0.0))),
             z=r.get("z", 0.06),
             doorways={k: tuple(v) for k, v in d.get("doorways", {}).items()},
+            water={k: tuple(v) for k, v in d.get("water", {}).items()},
         )
+
+    # -- water: the rover would drive right over it, and that would ruin it ----------------------------------------
+    def water_gap(self, p) -> float:
+        """Distance from point p to the nearest edge of any water, on the floor plan or guessed from the sound
+        (raw metres, negative inside)."""
+        pools = [*self.water.values()] + self.maybe_wet
+        return min((float(np.hypot(p[0] - x, p[1] - y)) - r for x, y, r in pools), default=99.0)
+
+    def stays_dry(self, a, b, step: float = 0.02) -> bool:
+        """Does the whole rover stay off the water on the straight line a to b? If it's already too close, it may
+        still drive away."""
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        need = min(self.body + NEVER_WET, self.water_gap(a) - 1e-3)
+        n = max(2, int(np.linalg.norm(b - a) / step) + 2)
+        return all(self.water_gap(a + (b - a) * t) >= need for t in np.linspace(0.0, 1.0, n))
+
+    def water_stops(self, here, toward, within: float = 0.3) -> bool:
+        """Is water the reason it can't go `within` metres further that way?"""
+        here, to = np.asarray(here, float), np.asarray(toward, float) - np.asarray(here, float)
+        u = to / max(1e-6, float(np.linalg.norm(to)))
+        return any(self.water_gap(here + u * d) < self.radius for d in np.arange(0.0, within + 1e-6, 0.05))
+
+    def hear_water(self, heard, here) -> None:
+        """It sounds like water. `heard` holds (x, y, degrees, dB) for each stop that gave a direction. Work out where the
+        sound could be from those directions and from how fast it got louder. If the floor plan shows water there, that
+        is what to keep off. If not, the floor there could be wet, so keep off the likeliest spot and the nearest one
+        that still fits."""
+        self.forget_heard_water()
+        if not heard:
+            return
+        x0, y0, x1, y1 = self.bounds
+        gx, gy = (v.ravel() for v in np.meshgrid(np.arange(x0, x1, 0.1), np.arange(y0, y1, 0.1)))
+        hx, hy, deg, db = np.asarray(heard[-8:], float).T[:, :, None]
+        turn = (np.degrees(np.arctan2(gy - hy, gx - hx)) - deg + 180) % 360 - 180
+        soft = db + 20 * np.log10(np.maximum(0.25, np.hypot(gx - hx, gy - hy)))  # the same everywhere if it's there
+        cost = (np.minimum(np.abs(turn), 40) ** 2).sum(0) / 5**2 + ((soft - soft.mean(0)) ** 2).sum(0) / 2.5**2
+        fits = np.flatnonzero(cost <= cost.min() + 4)
+        gap = np.hypot(gx - here[0], gy - here[1])
+        best, nearest = int(np.argmin(cost)), int(fits[np.argmin(gap[fits])])
+        if len(heard) == 1:  # one direction alone fits everything along it, so go by the first puddle on that line
+            on_line = [t for t in (abs((np.degrees(np.arctan2(y - hy[0, 0], x - hx[0, 0])) - deg[0, 0] + 180) % 360 - 180) for x, y, _ in self.water.values())]
+            self.look_aside = min(on_line, default=99) > 10
+            return
+        if any((np.hypot(gx[fits] - x, gy[fits] - y) < r + 0.35).any() for x, y, r in self.water.values()):
+            return
+        room = gap - self.radius - 0.02  # never box in the rover
+        self.maybe_wet = [(float(gx[k]), float(gy[k]), float(min(UNSEEN_WATER, room[k])))
+                          for k in {best, nearest} if room[k] > 0 and not self.at_doorway((gx[k], gy[k]))]
+
+    def forget_heard_water(self) -> None:
+        self.maybe_wet, self._grid_cache = [], None
+        self.look_aside = False
 
     def door_between(self, a, b) -> bool:
         """Does the way from a to b lead through an open doorway (a itself more than 25 cm outside it)?"""
@@ -83,11 +145,11 @@ class FloorPlan:
         return any(np.hypot(p[0] - x, p[1] - y) < within for x, y in self.doorways.values())
 
     def clearance(self, p) -> float:
-        """Distance from point p to the nearest obstacle or outer wall (raw metres). Corners count like
+        """Distance from point p to the nearest obstacle, outer wall or water (raw metres). Corners count like
         Cyberwave's planner counts them: a box grown by the margin on every side."""
         x, y = p
         bx0, by0, bx1, by1 = self.bounds
-        d = min(x - bx0, bx1 - x, y - by0, by1 - y)
+        d = min(x - bx0, bx1 - x, y - by0, by1 - y, self.water_gap(p))
         for (x0, y0, x1, y1) in self.obstacles.values():
             dx = max(x0 - x, 0.0, x - x1)
             dy = max(y0 - y, 0.0, y - y1)

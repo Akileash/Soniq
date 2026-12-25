@@ -23,6 +23,8 @@ def run_svg(plan: FloorPlan, report: dict, source: Optional[tuple] = None, title
         out.append(f'<rect x="{X(x0):.1f}" y="{Y(y1):.1f}" width="{(x1 - x0) * px:.1f}" height="{(y1 - y0) * px:.1f}" rx="3" fill="#F4F4F5" stroke="{LINE}"/>')
     for (x0, y0, x1, y1) in plan.walls.values():
         out.append(f'<rect x="{X(x0):.1f}" y="{Y(y1):.1f}" width="{(x1 - x0) * px:.1f}" height="{(y1 - y0) * px:.1f}" fill="#D4D4D8"/>')
+    for (x, y, r) in plan.water.values():
+        out.append(f'<circle cx="{X(x):.1f}" cy="{Y(y):.1f}" r="{r * px:.1f}" fill="#BFDBFE"/>')
     tr = report.get("track", [])
     for p in tr:  # where the 16-mic array heard it from at each stop
         if p.get("bearing") is not None:

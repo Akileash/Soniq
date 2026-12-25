@@ -28,6 +28,7 @@ class FakeSim:
         self.plan, self.hidden, self.refusals = FloorPlan.load(SCENE), list(hidden), 0
         self.pos, self.yaw, self.frames = np.asarray(start, float), 0.0, []
         self.drives, self.alerts, self.runs = 0, [], []
+        self.track = [np.array(self.pos)]  # everywhere it has been
         self.empty_poses = empty_poses
         self.thing, self.mount, self.aim, self.aims = thing, mount, (0.0, 0.0), []  # (x, y, height, colour) to photograph
         self.loading, self.loading_answers, self.says = loading, 0, says  # drives it turns down while it is still loading
@@ -87,6 +88,7 @@ def fake_sdk(sim: FakeSim):
             dist = float(np.linalg.norm(gap))
             if dist > 0.12:
                 sim.pos = sim.pos + gap * (dist - 0.12) / dist
+                sim.track.append(np.array(sim.pos))
             return {"action_id": f"a{sim.drives}"}
 
         def wait_for_completion(self, action_id, timeout=120.0, raise_on_failure=True):

@@ -20,8 +20,9 @@ def namer():
 
 @pytest.mark.parametrize("sound,within_m,label", [
     ("fire_alarm", 0.8, "Smoke detector, smoke alarm"),
-    ("burst_pipe", 0.8, None),
-    ("slow_leak", 0.4, "Drip"),
+    # water: it stops at the edge of the puddle, so not as close as before (0.8 m and 0.4 m, which were in it)
+    ("burst_pipe", 1.4, None),
+    ("slow_leak", 1.0, "Drip"),
 ])
 def test_finds_and_names(namer, sound, within_m, label):
     home = OfflineHome(SCENE, sound, seed=1)

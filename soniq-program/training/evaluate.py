@@ -1,5 +1,6 @@
 """Rules vs RL on the same tester homes, measured with the full pipeline (rendered 16-mic audio, SRP-PHAT, YAMNet).
-SYNTHETIC hearing. Homes, spots and sounds here are never used in training (home numbers start at 1,000,000).
+SYNTHETIC hearing. "Found" means it stopped within 0.8 m of the sound, or within 1.6 m when it kept
+off the floor by a water sound. Homes, spots and sounds here are never used in training (home numbers start at 1,000,000).
   python3 training/evaluate.py --planner rules|rules+focus|rl --cases 200 [--first 1000000] [--home soniq] > out.json"""
 import argparse, json, os, sys, time
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1"); os.environ.setdefault("OMP_NUM_THREADS", "1"); os.environ.setdefault("NUMBA_NUM_THREADS", "1")
@@ -16,6 +17,7 @@ def one(job):
     from soniq.backends.tester import TesterHome, make_case
     from soniq.brain import Brain
     from soniq.classify import SoundNamer
+    from soniq.search import WATERSIDE_M
     seed, planner, home = job
     _namer = _namer or SoundNamer(os.path.join(ROOT, "models", "yamnet.tflite"))
     scene = None
@@ -37,7 +39,7 @@ def one(job):
     dist = float(np.linalg.norm(np.asarray(r.end) - h.source))
     at = np.asarray(r.looked_from or r.end); view = h.source - at
     aim = abs(float((np.degrees(np.arctan2(view[1], view[0]) - h.heading) + 180) % 360 - 180))
-    return {**row, "found": bool(dist <= 0.8 and not h.plan.walls_crossed(r.end, h.source)), "dist": round(dist, 2),
+    return {**row, "found": bool(dist <= (WATERSIDE_M if r.kept_off_water else 0.8) and not h.plan.walls_crossed(r.end, h.source)), "dist": round(dist, 2), "kept_off_water": r.kept_off_water,
             "aimed": bool(aim <= 25 and np.linalg.norm(view) <= 1.8 and not h.plan.walls_crossed(at, h.source)),
             "stops": stops, "metres": r.metres, "label": r.label, "stopped_because": r.stopped_because, "collision": False,
             "fallback": getattr(r, "planner_note", ""), "wall_s": round(time.time() - t0, 1)}
