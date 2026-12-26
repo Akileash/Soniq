@@ -1,0 +1,233 @@
+{
+  "name": "Soniq home (Cyberwave scene: earbot/envs/earbot-lab)",
+  "note": "2D floor plan used for obstacle checks and the offline home model. Boxes are [x_min, y_min, x_max, y_max] in metres, taken from the Cyberwave scene on Dec 21 2026.",
+  "bounds": [
+    -4.94,
+    -2.94,
+    4.94,
+    2.94
+  ],
+  "robot": {
+    "start": [
+      -2.0,
+      0.0
+    ],
+    "radius": 0.32,
+    "body": 0.15,
+    "z": 0.06
+  },
+  "obstacles": {
+    "kitchen_island": [
+      2.31,
+      -1.05,
+      2.99,
+      1.05
+    ],
+    "sink_door_open": [
+      2.02,
+      0.16,
+      2.34,
+      0.4
+    ],
+    "ottoman": [
+      0.02,
+      0.15,
+      0.58,
+      0.65
+    ],
+    "coffee_table": [
+      -3.45,
+      -0.1,
+      -2.95,
+      0.9
+    ],
+    "sofa": [
+      -4.53,
+      -0.6,
+      -3.675,
+      1.4
+    ],
+    "dining_table": [
+      -3.9,
+      2.14,
+      -2.1,
+      2.94
+    ],
+    "dining_chair_1": [
+      -3.61,
+      1.685,
+      -3.19,
+      2.11
+    ],
+    "dining_chair_2": [
+      -2.81,
+      1.685,
+      -2.39,
+      2.11
+    ],
+    "bookshelf": [
+      -4.94,
+      -2.52,
+      -4.59,
+      -0.68
+    ],
+    "plant": [
+      -4.87,
+      -0.5,
+      -4.57,
+      -0.2
+    ],
+    "floor_lamp": [
+      -4.62,
+      1.73,
+      -4.58,
+      1.77
+    ],
+    "fridge": [
+      4.27,
+      1.075,
+      4.97,
+      1.825
+    ],
+    "kitchen_counter": [
+      4.35,
+      -1.6,
+      5.0,
+      0.8
+    ],
+    "pantry": [
+      4.04,
+      2.49,
+      4.94,
+      2.94
+    ],
+    "laundry_hamper": [
+      4.34,
+      -2.94,
+      4.94,
+      -2.44
+    ],
+    "charging_dock": [
+      -2.61,
+      -0.18,
+      -2.49,
+      0.18
+    ],
+    "bedroom_wall_west": [
+      -0.65,
+      1.7,
+      -0.55,
+      2.94
+    ],
+    "bedroom_wall_east": [
+      1.95,
+      1.7,
+      2.05,
+      2.94
+    ],
+    "bedroom_wall_south_w": [
+      -0.65,
+      1.65,
+      0.7,
+      1.75
+    ],
+    "bedroom_wall_south_e": [
+      1.6,
+      1.65,
+      2.05,
+      1.75
+    ],
+    "crib": [
+      -0.45,
+      2.2,
+      0.85,
+      2.9
+    ]
+  },
+  "water_note": "Puddles on the floor as circles [x, y, radius] in metres, taken from the Cyberwave scene on Dec 24 2026. Not furniture: the rover could drive over them, but it must not.",
+  "water": {
+    "leak_puddle": [2.15, 0.05, 0.24],
+    "leak_puddle_north": [2.12, 0.25, 0.17],
+    "leak_puddle_south": [2.2, -0.15, 0.17],
+    "leak_puddle_drop": [1.99, -0.2, 0.07],
+    "burst_pipe_puddle": [3.0, -2.45, 0.34],
+    "burst_pipe_puddle_west": [2.68, -2.32, 0.22],
+    "burst_pipe_puddle_east": [3.32, -2.27, 0.2],
+    "burst_pipe_puddle_wall": [3.08, -2.72, 0.2],
+    "burst_pipe_puddle_drops": [2.52, -2.06, 0.08]
+  },
+  "walls": {
+    "bedroom_wall_west": [
+      -0.65,
+      1.7,
+      -0.55,
+      2.94
+    ],
+    "bedroom_wall_east": [
+      1.95,
+      1.7,
+      2.05,
+      2.94
+    ],
+    "bedroom_wall_south_w": [
+      -0.65,
+      1.65,
+      0.7,
+      1.75
+    ],
+    "bedroom_wall_south_e": [
+      1.6,
+      1.65,
+      2.05,
+      1.75
+    ]
+  },
+  "test_sounds": {
+    "slow_leak": {
+      "position": [
+        2.0,
+        0.0
+      ],
+      "file": "sounds/slow_leak.wav",
+      "level_db": 0,
+      "kind": "recorded (CC0)",
+      "speaker": "earbot/twins/speaker"
+    },
+    "burst_pipe": {
+      "position": [
+        3.18,
+        -2.72
+      ],
+      "file": "sounds/burst_pipe.wav",
+      "level_db": 6,
+      "kind": "recorded pouring water (CC0)",
+      "speaker": "earbot/twins/speaker-burst-pipe"
+    },
+    "fire_alarm": {
+      "position": [
+        0.8,
+        -2.88
+      ],
+      "file": "sounds/fire_alarm.wav",
+      "level_db": 10,
+      "kind": "synthetic",
+      "speaker": "earbot/twins/speaker-fire-alarm"
+    },
+    "crying_baby": {
+      "position": [
+        0.55,
+        2.55
+      ],
+      "file": "sounds/crying_baby.wav",
+      "level_db": 4,
+      "kind": "recorded (CC0)",
+      "speaker": "earbot/twins/speaker-crying-baby"
+    }
+  },
+  "doorways": {
+    "bedroom_door": [
+      1.15,
+      1.7
+    ]
+  }
+}

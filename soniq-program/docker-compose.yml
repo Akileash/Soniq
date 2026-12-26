@@ -1,0 +1,9 @@
+services:
+  soniq:
+    build: .
+    env_file: .env
+    ports:
+      - "8080:8080"   # the phone app: http://<this computer's Wi-Fi address>:8080
+    volumes:
+      - ./runs:/app/runs
+    command: ["serve"]
