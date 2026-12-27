@@ -112,6 +112,7 @@ class Hub:
         self.handled: Optional[tuple] = None  # the (simulation, sound) it already went for
         self.tries = 0
         self.switching = threading.Lock()
+        self.on_found = None  # set when phone alerts are on (push.py): called once a run with a sound is saved
 
     # -- state --------------------------------------------------------------------------------------------------
     def _fresh(self, phase: str) -> dict:
@@ -343,6 +344,11 @@ class Hub:
             base = self.save(rep, robot, sound or "live", w.picture)
             self._bump(run_id=os.path.basename(base), ended_at=time.time(),
                        phase="found" if rep.heard else "quiet", report=rep.to_dict())
+            if rep.heard and self.on_found:
+                try:  # sends in the background; the run is already saved and on screen
+                    self.on_found(rep.to_dict(), os.path.basename(base), picture=bool(w.picture), practice=self.mode == "offline")
+                except Exception as e:
+                    print(f"  phone alert not sent: {e}", flush=True)
         except Stopped:
             self._bump(phase="stopped", ended_at=time.time(), message="Stopped from the phone.")
         except Exception as e:  # shown on the phone as it is

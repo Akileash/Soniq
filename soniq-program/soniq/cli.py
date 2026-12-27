@@ -158,8 +158,29 @@ def cmd_serve(a) -> int:
     if a.listen:
         ok, msg = hub.start(a.listen if a.listen != "any" else None)
         print(f"Listening now: {msg}")
-    serve(hub, port=a.port)
+    push, tunnel_for = _phone_alerts(hub)
+    serve(hub, port=a.port, push=push, tunnel_for=tunnel_for)
     return 0
+
+
+def _phone_alerts(hub):
+    """Lock screen alerts, if SONIQ_PHONE_ALERTS asks for them. Off by default."""
+    how = (os.environ.get("SONIQ_PHONE_ALERTS") or "").strip().lower()
+    if how in ("", "0", "off", "no", "false"):
+        return None, None
+    if how not in ("cloudflare", "own"):
+        print(f"SONIQ_PHONE_ALERTS is {how!r}; use cloudflare or own. Phone alerts are off.")
+        return None, None
+    try:
+        from .push import Push
+        from .tunnel import Tunnel
+
+        push = Push(os.path.join(RUNS, ".phone"), log=_say)
+    except Exception as e:  # no alerts is better than no Soniq
+        print(f"Phone alerts are off: {e}")
+        return None, None
+    hub.on_found = push.found
+    return push, (lambda port: Tunnel(port, log=_say)) if how == "cloudflare" else None
 
 
 def cmd_check(a) -> int:

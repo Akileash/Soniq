@@ -62,7 +62,28 @@ You need [Docker Desktop](https://www.docker.com/products/docker-desktop/). With
 
 Each run saves `runs/<time>-<sound>.json`, a `.svg` top-down map, and the camera picture as `.jpg`. The alert also appears in Cyberwave.
 
-About alerts: the alert flashes the screen edge and, on Android, vibrates. iPhones don't let web pages vibrate. System notifications need a secure page, so they work on the computer at `localhost` (tap **Turn on alerts**), but not at a plain Wi-Fi address.
+About alerts: the alert flashes the screen edge and, on Android, vibrates. iPhones don't let web pages vibrate. System notifications need a secure page, so they work on the computer at `localhost` (tap **Turn on alerts**), but not at a plain Wi-Fi address. For a phone, see the next part.
+
+### Alerts on your lock screen
+
+Soniq can send a real notification, with its own name and logo, when a run finds a sound. It's off unless you turn it on. An iPhone needs iOS 16.4 or later.
+
+1. Start Soniq with the alerts on:
+   ```bash
+   docker compose run --rm --service-ports -e SONIQ_PHONE_ALERTS=cloudflare soniq
+   ```
+   After a few seconds it prints a QR code and a link. The link is a free [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/): no account, but Cloudflare's terms apply.
+2. Scan the code with the phone's camera and open it in Safari (iPhone) or Chrome (Android).
+3. iPhone: tap Share, then Add to Home Screen, and open Soniq from the home screen. Alerts only work from there.
+4. In the app, tap the gear, scroll down, tap **Turn on alerts** and allow them. One arrives right away to show it works.
+5. Lock the phone and start a run. To try it without a Cyberwave key, add `serve --offline` to the end of the command in step 1.
+
+Keep the app open on the computer (http://localhost:8080) while the phone is locked: Soniq only goes by itself while the app is open somewhere.
+
+- **The link:** whoever has it can start runs and see the pictures, so keep it to yourself. It has a secret key in it, and without the key the address shows nothing about your home. It's new every time Soniq starts and stops working when Soniq stops, so after a restart delete the old Soniq from the home screen and add the new one.
+- **A lasting address:** set `SONIQ_PHONE_ALERTS=own` and put your own private https address in front of port 8080, for example with [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve). Port 8080 asks for no key, so don't make that address public.
+- **What leaves your computer:** the notification goes through the phone maker's push service (Apple's for an iPhone), encrypted so only your phone can read it. The keys and the list of phones stay in `runs/.phone` on your computer.
+- **If it can't be sent**, for example with no internet, the terminal says so and everything else works the same.
 
 Other commands:
 
@@ -115,6 +136,7 @@ Hearing the direction cuts the stops to about a sixth or less, and the distance 
 ```
 soniq/            hearing, direction finding (array.py), search, naming, aiming the camera (aim.py), report; the offline home and the Cyberwave robot
 soniq/webapp/     the phone app (one page, installable to the home screen)
+soniq/push.py     lock screen alerts, and tunnel.py for their https link (both off unless you turn them on)
 scenes/           floor plan and test sounds for the Cyberwave scene
 sounds/           the four test sounds and their credits
 tests/            run without an account

@@ -25,6 +25,8 @@
   let s = null, online = false, seenRun = undefined, asked = null;
   let all = null; // every saved report, read when the history opens
   let lastFrame = null, busyPost = false, notice = null;
+  let pushKey = null, pushOn = false, pushBusy = false, pushNote = "";
+  let wantRun = new URLSearchParams(location.search).get("run"); // a tapped alert opens its own report
 
   const fmtTime = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const fmtDay = (t) => new Date(t).toLocaleDateString([], { month: "short", day: "numeric" }) + ", " + fmtTime(t);
@@ -176,14 +178,25 @@
     const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
     const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
     $("install").hidden = !!standalone;
-    setText($("install"), ios ? "For full screen on iPhone: tap Share, then Add to Home Screen." : "For full screen: open the browser menu and choose Add to Home screen.");
+    setText($("install"), ios ? (pushKey && window.isSecureContext ? "For alerts on your lock screen: tap Share, then Add to Home Screen. Open Soniq from there and turn on alerts here." : "For full screen on iPhone: tap Share, then Add to Home Screen.") : "For full screen: open the browser menu and choose Add to Home screen.");
     setText($("resetnote"), s.mode === "cyberwave" ? "Stops, clears the screen and drives back to the start" : "Stops and clears the screen");
-    $("alerts").hidden = !("Notification" in window && window.isSecureContext && Notification.permission === "default");
+    if (pushKey && canPush) {
+      $("alerts").hidden = false;
+      $("alerts").disabled = pushBusy;
+      setText($("alerts"), pushBusy ? "One moment" : pushOn ? "Turn off alerts" : "Turn on alerts");
+    } else $("alerts").hidden = !("Notification" in window && window.isSecureContext && Notification.permission === "default");
+    $("alertnote").hidden = !pushNote;
+    setText($("alertnote"), pushNote);
 
     // a new finding pops up once
-    if (seenRun === undefined) seenRun = s.run_id || (latest && latest.id) || null;
+    if (wantRun) openAlert(wantRun);
+    if (seenRun === undefined) {
+      seenRun = s.run_id || (latest && latest.id) || null;
+      // opened from a phone alert: some phones only open the start page, so show the finding it was about
+      if (pushOn && s.phase === "found" && s.run_id && Date.now() / 1000 - s.ended_at < 600 && saved("soniq-shown") !== s.run_id) seenRun = null;
+    }
     if (s.phase === "found" && s.run_id && s.run_id !== seenRun && rep) {
-      seenRun = s.run_id;
+      seenRun = s.run_id; save("soniq-shown", s.run_id);
       const item = (s.history || []).find((h) => h.id === s.run_id);
       showFound({ rep, id: s.run_id, picture: item ? item.picture : false, fresh: true, sound: s.sound, when: Date.now() });
     }
@@ -357,6 +370,71 @@
     } catch (e) { /* stays closed */ }
   }
 
+  // ---- alerts on the lock screen (soniq/push.py), only when Soniq was started with them ----------------------------
+  const saved = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } };
+  const canPush = window.isSecureContext && location.protocol === "https:" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const bytes = (b) => Uint8Array.from(atob(b.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+  const post = async (path, body) => (await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
+
+  async function openAlert(id) {
+    wantRun = null;
+    const u = new URL(location.href);
+    if (u.searchParams.has("run")) { u.searchParams.delete("run"); history.replaceState(null, "", u.pathname + u.search); }
+    if (!/^[0-9]{8}-[0-9]{6}-[a-z_]+$/.test(id)) return;
+    seenRun = id; save("soniq-shown", id);
+    try {
+      const r = await fetch(`/runs/${id}.json`);
+      if (!r.ok) return;
+      const rep = await r.json(), h = (s.history || []).find((x) => x.id === id);
+      const when = h ? whenOf(h) : Date.now();
+      openMenu(false); $("histsheet").hidden = true;
+      showFound({ rep, id, picture: !!(h && h.picture), fresh: Date.now() - when < 600000, sound: id.slice(16), when });
+    } catch (e) { /* the start page is still there */ }
+  }
+
+  async function setUpPush() {
+    try {
+      const r = await fetch("/api/push", { cache: "no-store" });
+      if (!r.ok) return;
+      pushKey = (await r.json()).key;
+      if (!canPush) return;
+      const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+      if (!sub || Notification.permission !== "granted") return;
+      if (!sameKey(sub)) { await sub.unsubscribe(); return; }
+      pushOn = true;
+      await post("/api/push", { subscription: sub.toJSON(), origin: location.origin, again: true });
+    } catch (e) { /* stays as it was */ } finally { if (s) render(); }
+  }
+  function sameKey(sub) {
+    const a = sub.options && sub.options.applicationServerKey;
+    return !a || String(new Uint8Array(a)) === String(bytes(pushKey));
+  }
+
+  async function switchPush() {
+    pushNote = "";
+    try {
+      if (pushOn) {
+        const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+        pushOn = false;
+        if (sub) { await post("/api/push/off", { endpoint: sub.endpoint }); await sub.unsubscribe(); }
+        pushNote = "Alerts are off.";
+        return;
+      }
+      const ok = await Notification.requestPermission(); // straight from the tap, or the phone won't ask
+      if (ok !== "granted") { pushNote = "Alerts are blocked for Soniq. You can allow them in this phone's settings, under Notifications."; return; }
+      pushBusy = true; render();
+      const pm = (await navigator.serviceWorker.ready).pushManager;
+      const old = await pm.getSubscription();
+      if (old && !sameKey(old)) await old.unsubscribe();
+      const sub = await pm.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(pushKey) });
+      const j = await post("/api/push", { subscription: sub.toJSON(), origin: location.origin });
+      pushOn = true;
+      pushNote = j.ok ? "Alerts are on. One should show up now to say so." : j.message;
+    } catch (e) { pushNote = "Couldn't turn alerts on: " + (e.message || e.name); }
+    finally { pushBusy = false; if (s) render(); }
+  }
+
   // ---- the alert sheet ----------------------------------------------------------------------------------------
   function showFound({ rep, id, picture, fresh, sound, when }) {
     const sheet = $("found");
@@ -396,6 +474,7 @@
   document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (!$("found").hidden) $("found").hidden = true; else if (!$("histsheet").hidden) openHist(false); else if (!$("menu").hidden) openMenu(false); });
 
   async function notify(title, body) {
+    if (pushOn) return; // Soniq sends this phone its own
     if (!("Notification" in window) || Notification.permission !== "granted" || document.visibilityState === "visible" && document.hasFocus()) return;
     const opts = { body, icon: "/icons/icon-192.png", badge: "/icons/icon-192.png", tag: "soniq", renotify: true, vibrate: [400, 150, 400, 150, 800] };
     try { const reg = await navigator.serviceWorker.ready; reg.showNotification("Soniq heard: " + title, opts); }
@@ -415,7 +494,7 @@
       }
     } catch (e) { ul.innerHTML = "<li class='bad'><i>!</i><span>Can't reach Soniq.</span></li>"; }
   };
-  $("alerts").onclick = async () => { try { await Notification.requestPermission(); } finally { if (s) render(); } };
+  $("alerts").onclick = async () => { if (pushKey && canPush) return switchPush(); try { await Notification.requestPermission(); } finally { if (s) render(); } };
 
   // ---- actions ----------------------------------------------------------------------------------------------
   async function send(path, body) {
@@ -477,5 +556,7 @@
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(true); });
 
   if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});
-  poll(true);
+  if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", (e) => { if (e.data && e.data.run) { wantRun = String(e.data.run); if (s) render(); } });
+  // know first whether this phone gets alerts, but never wait long for it
+  Promise.race([setUpPush(), new Promise((r) => setTimeout(r, 1500))]).then(() => poll(true));
 })();
