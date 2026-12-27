@@ -56,11 +56,21 @@ You need [Docker Desktop](https://www.docker.com/products/docker-desktop/). With
    - **On your phone:** join the same Wi-Fi and open `http://<your computer's address>:8080`. On Windows, `ipconfig` shows it as IPv4 Address. On a Mac it's in System Settings, Wi-Fi, Details. If Windows asks whether Docker may use the network, allow it on private networks.
    - **Full screen:** on iPhone, tap Share, then Add to Home Screen. On Android, use the browser menu's Add to Home screen.
 6. For the sim: open the scene in Cyberwave, switch the **Soniq close-up** and **Soniq look** workflows (the backups for describing the picture) to Active and start the simulation. The clock icon in the app opens past reports. The gear icon opens the settings; **Check setup** there says what's ready and how to fix what isn't (or run `docker compose run --rm soniq check`).
-7. Play a sound: tap one under **What's playing** in the settings, or turn a speaker on in Cyberwave. With the app open, Soniq goes by itself as soon as a sound plays. When it stops, a full-screen alert pops up with the sound's name, the camera picture and what the camera saw.
+7. Play a sound: tap one under **What's playing** in the settings, or turn a speaker on in Cyberwave. With the app open, Soniq goes by itself as soon as a sound plays. When it stops, a full-screen alert pops up: what it is, which room, the camera picture, what the camera saw, and one thing to do.
 8. For another take, open the settings and tap **Reset**: it clears the screen and drives the rover back to its start spot. Restarting the simulation works too.
 9. When you're done, stop the simulation, set **Soniq close-up** and **Soniq look** back to Inactive, and press Ctrl+C in the terminal.
 
 Each run saves `runs/<time>-<sound>.json`, a `.svg` top-down map, and the camera picture as `.jpg`. The alert also appears in Cyberwave.
+
+**What the alert says.** It's written for someone who can't hear the sound. The picture comes first, with the plain words on it, then what to do and one whole sentence from the camera, word for word. When that sentence is about the wider view and not the picture shown, the alert says so. Everything else (YAMNet's score, decibels, moves, the sound map, all the camera's words) sits behind **Details**, on the main screen too.
+
+- **The room** comes from where Soniq stopped and where the directions it heard cross, looked up in the `rooms` boxes in `scenes/soniq_home.json`. If it didn't reach the sound, or those two disagree, the alert leaves the room out. The names are yours to change. In a home without `rooms`, there's no room name.
+- **How urgent it is** goes by the kind of sound. A smoke or fire alarm says Urgent and "Get out now." in red, right on the picture, and **Send to someone** becomes the big button. Water says Check soon in amber. Everything else, a crying baby included, stays calm. Colour only ever repeats what a word says.
+- **When** counts from the moment Soniq first heard it. It doesn't keep listening after it stops, so the alert never says the sound is still going.
+- **Send to someone** opens your phone's own share sheet with the words and the picture, and you pick who gets it. Soniq sends nothing by itself, and never the app's link. It says when the alert came from a simulation. Phones only allow this on a secure page, so the button shows with the https link or on `localhost`, not at a plain Wi-Fi address.
+- **What to do** is one line, only for those three kinds. A sound Soniq isn't sure about says so and gets no advice. It doesn't say to text 911: in Canada, Text with 9-1-1 only works after you register with your carrier, and it starts with a call.
+
+Soniq isn't a certified alarm. Keep your smoke alarms, and a strobe or bed shaker if you use one.
 
 About alerts: the alert flashes the screen edge and, on Android, vibrates. iPhones don't let web pages vibrate. System notifications need a secure page, so they work on the computer at `localhost` (tap **Turn on alerts**), but not at a plain Wi-Fi address. For a phone, see the next part.
 
@@ -136,6 +146,7 @@ Hearing the direction cuts the stops to about a sixth or less, and the distance 
 ```
 soniq/            hearing, direction finding (array.py), search, naming, aiming the camera (aim.py), report; the offline home and the Cyberwave robot
 soniq/webapp/     the phone app (one page, installable to the home screen)
+soniq/alert.py    what the alert says first: plain name, room, colour, what to do
 soniq/push.py     lock screen alerts, and tunnel.py for their https link (both off unless you turn them on)
 scenes/           floor plan and test sounds for the Cyberwave scene
 sounds/           the four test sounds and their credits

@@ -6,20 +6,23 @@
   const HOT = new Set(["heard", "following", "naming"]);
   const PHASE = {
     idle: ["Ready", ""],
-    homing: ["Driving back", "Taking the rover back to its start spot for another take."],
-    starting: ["Starting", "Getting the rover and its ears ready."],
-    learning: ["Learning the room", "Listening to how quiet the room is first."],
+    homing: ["Driving back", "Taking the rover back to its start spot."],
+    starting: ["Getting ready", "One moment."],
+    learning: ["Listening", "Learning how quiet the room is first."],
     listening: ["Listening", "Waiting for anything louder than the room."],
-    heard: ["Heard something", "Checking how steady the sound is before it moves."],
-    following: ["Following the sound", ""],
-    naming: ["Naming the sound", "Listening closely at the loudest spot."],
-    looking: ["Looking", "Taking a picture and asking what is there."],
-    saving: ["Writing the report", "Saving the picture and what it heard."],
+    heard: ["Heard something", "Making sure before it moves."],
+    following: ["Going to look", ""],
+    naming: ["Almost there", "Listening closely to be sure what it is."],
+    looking: ["Taking a picture", "So you can see what's there."],
+    saving: ["Almost done", "Getting your alert ready."],
     found: ["Found it", ""],
     quiet: ["Nothing heard", "Nothing got louder than the room this time."],
     stopped: ["Stopped", "Pick a sound in settings to go again."],
     error: ["Something went wrong", ""],
   };
+  const LEVEL = { smoke: "Urgent", water: "Check soon", baby: "Needs you" };
+  const HOUR = 3600000; // an older alert is a record: nobody should act on it now
+  const KIND_ICON = { smoke: "i-bell", water: "i-drop", baby: "i-baby" };
   const SOUND_ICON = { slow_leak: "i-drop", burst_pipe: "i-drops", fire_alarm: "i-bell", crying_baby: "i-baby" };
 
   let s = null, online = false, seenRun = undefined, asked = null;
@@ -34,14 +37,16 @@
   const shortSource = (t) => (t || "").split(/[;(]/)[0].trim();
   const signed = (v) => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(1);
   const icon = (id) => `<svg class="ic"><use href="#${id}"/></svg>`;
-  function iconFor(text, key) {
-    if (key && SOUND_ICON[key]) return SOUND_ICON[key];
+  function iconFor(text) {
     const t = (text || "").toLowerCase();
     if (/smoke|alarm|beep|bleep|siren|buzzer/.test(t)) return "i-bell";
     if (/baby|cry|sob|whimper/.test(t)) return "i-baby";
     if (/drip|water|liquid|pour|splash|trickle|rain|fill|gurgl|stream/.test(t)) return "i-drop";
     return "i-ear";
   }
+  // the server says what the alert says first (soniq/alert.py). Only the name if an older one didn't
+  const alertOf = (r) => (r && r.alert) || { title: (r && r.label || "A sound").split(",")[0], room: "", kind: "other", todo: "", sure: "yes" };
+  const iconOf = (a, label) => icon(KIND_ICON[a.kind] || iconFor(label || a.title));
   const scoreOf = (heard, label) => { const h = (heard || []).find((x) => x.name === label) || (heard || [])[0]; return h ? h.score.toFixed(2) : ""; };
   const whenOf = (h) => h.when_ms || Date.parse(h.when);
   function setText(el, v) { if (el.textContent !== v) el.textContent = v; }
@@ -53,10 +58,6 @@
     const rep = s.report;
 
     // header
-    const pill = $("pill");
-    pill.className = "pill" + (busy ? " on" : s.phase === "found" ? " found" : s.phase === "error" ? " err" : "");
-    setText($("pilltx"), busy ? (s.phase === "listening" || s.phase === "learning" ? "Listening" : "Running")
-      : s.phase === "found" ? "Found" : s.phase === "error" ? "Error" : s.phase === "stopped" ? "Stopped" : "Idle");
     const act = $("act");
     act.hidden = !busy;
     act.setAttribute("aria-busy", busyPost ? "true" : "false");
@@ -95,7 +96,7 @@
         next.src = "/api/frame.jpg?t=" + s.frame_at;
       }
       view.classList.add("has-frame");
-      chip.className = "chip " + (busy ? "live" : "");
+      chip.className = "chip" + (busy ? " live" : "");
       setText($("chiptx"), busy ? "Live · front camera" : "Last frame · " + fmtTime(s.frame_at * 1000));
     } else {
       img.hidden = true; view.classList.remove("has-frame");
@@ -110,7 +111,10 @@
     rings.style.setProperty("--lv", busy ? lv.toFixed(3) : "0");
     rings.classList.toggle("on", busy);
     rings.classList.toggle("hot", HOT.has(s.phase));
+    $("loudbar").hidden = !busy;
+    $("loud").style.width = (busy ? lv * 100 : 0).toFixed(1) + "%";
     $("meterfill").style.width = (busy ? lv * 100 : 0).toFixed(1) + "%";
+    setText($("meterroom"), s.background_db != null ? `Room ${s.background_db.toFixed(0)} dBFS` : "Room");
     setText($("meterval"), busy && above != null ? signed(above) + " dB" : "Louder");
 
     renderDirection(busy);
@@ -131,27 +135,23 @@
     }
     const mSound = $("m-sound");
     setText(mSound, name); mSound.className = name.length > 14 ? "small" : "";
+    renderNow(busy, rep, latest);
     setText($("m-sound-sub"), nameSub); setText($("m-gain"), gain); setText($("m-moved"), moved); setText($("m-moved-sub"), movedSub);
 
     // status
     let [title, why] = PHASE[s.phase] || [s.phase, ""];
     if (s.phase === "idle") {
+      if (s.auto && s.sim === "running" && !s.playing) title = "Waiting for a sound";
       why = !s.auto ? "Pick a sound in settings and Soniq goes."
         : s.sim === "loading" ? "The simulation is starting up."
         : s.sim !== "running" ? "Start the simulation in Cyberwave. Soniq goes by itself."
         : s.playing ? "Pick a sound in settings to go again."
-        : "Waiting for a sound. Turn a speaker on, or pick one in settings.";
+        : "You get an alert here when Soniq hears one.";
       if (asked) { title = "On it"; why = "Switching the speaker on."; }
     }
-    if (s.phase === "listening" && s.background_db != null) why = `The room sits at ${s.background_db.toFixed(0)} dBFS. Waiting for anything clearly louder.`;
-    if (s.phase === "heard" && s.heard_first && s.heard_first[0]) why = `First guess: ${s.heard_first[0].name}. Checking how steady it is before it moves.`;
-    if (s.phase === "following") {
-      why = s.bearing != null && (s.confidence || 0) >= 0.35
-        ? `The 16-mic array hears it ${side(rel(s.bearing, s.heading || 0))}, so Soniq heads that way. ${s.metres.toFixed(1)} m so far.`
-        : !s.moves ? "Working out which way the sound comes from."
-        : `${plural(s.moves, "move")}, ${s.metres.toFixed(1)} m so far` + (s.best_db != null && s.first_db != null ? `, ${signed(s.best_db - s.first_db)} dB louder than where it started.` : ".");
-    }
-    if (s.phase === "found" && rep) why = `${rep.headline}. Stopped: ${rep.stopped_because}.`;
+    if (s.phase === "following") why = s.bearing != null && (s.confidence || 0) >= 0.35
+      ? `The sound is ${way(rel(s.bearing, s.heading || 0))}.` : "Working out which way it comes from.";
+    if (s.phase === "found" && rep) why = "Open the alert to see what's there.";
     if (s.phase === "error") why = s.error || "The run stopped with an error.";
     if (notice && Date.now() < notice.until && !busy) why = notice.text;
     if (!online) { title = "Can't reach Soniq"; why = "Check that the computer running Soniq is on and on the same Wi-Fi."; }
@@ -198,13 +198,36 @@
     if (s.phase === "found" && s.run_id && s.run_id !== seenRun && rep) {
       seenRun = s.run_id; save("soniq-shown", s.run_id);
       const item = (s.history || []).find((h) => h.id === s.run_id);
-      showFound({ rep, id: s.run_id, picture: item ? item.picture : false, fresh: true, sound: s.sound, when: Date.now() });
+      showFound({ rep, id: s.run_id, picture: item ? item.picture : false, fresh: true, when: Date.now() });
     }
+  }
+
+  // the sound in plain words: what it sounds like so far, or the last alert
+  function renderNow(busy, rep, latest) {
+    const quiet = ["idle", "homing", "starting", "learning", "listening"].includes(s.phase);
+    const last = quiet && latest && latest.label ? latest : null; // the last alert stays in reach while it's quiet
+    const done = !busy && rep && rep.label ? rep : null;
+    const going = busy && !quiet && s.sounds_like;
+    const el = $("now");
+    el.hidden = !(last || done || going);
+    if (el.hidden) return;
+    const a = going ? { title: s.sounds_like, room: "", kind: "other" } : alertOf(last || done);
+    el.dataset.kind = a.kind;
+    el.disabled = !!going;
+    const level = !last && done && Date.now() - (rep.heard_at || s.ended_at) * 1000 < HOUR ? LEVEL[a.kind] : "";
+    el.dataset.level = level ? a.kind : "";
+    setText($("now-sub"), level ? level : going ? "Sounds like" : last ? "Last alert" : a.sure === "guess" ? "Best guess" : "Soniq heard");
+    setText($("now-name"), a.title);
+    const small = [a.room, last ? fmtDay(whenOf(last)) : ""].filter(Boolean).join(" · ");
+    $("now-room").hidden = !small; setText($("now-room"), small);
+    $("now-chev").toggleAttribute("hidden", !!going);
+    el.onclick = () => (last ? openRun(last) : $("seereport").onclick());
   }
 
   // ---- direction (16-mic array) ------------------------------------------------------------------------------
   const rel = (b, h) => ((b - h + 540) % 360) - 180; // + = to the left of where the rover faces
   function side(r) { const a = Math.round(Math.abs(r)); return a <= 4 ? "straight ahead" : a >= 176 ? "behind" : `${a}° ${r > 0 ? "left" : "right"}`; }
+  function way(r) { const a = Math.abs(r); return a <= 20 ? "straight ahead" : a >= 150 ? "behind it" : r > 0 ? "to its left" : "to its right"; }
   function renderDirection(busy) {
     const show = busy && s.bearing != null && ["following", "naming", "looking"].includes(s.phase);
     const dir = $("dir"), radar = $("radar");
@@ -216,11 +239,11 @@
     if (Math.abs(r) <= FOV) {
       mark.hidden = false; edge.hidden = true;
       mark.style.left = (50 - (r / FOV) * 46).toFixed(1) + "%";
-      setText($("marktx"), "Sound " + (Math.abs(r) <= 4 ? "ahead" : side(r)));
+      setText($("marktx"), "Sound");
     } else {
       mark.hidden = true; edge.hidden = false;
       edge.className = "edge " + (r > 0 ? "l" : "r");
-      setText($("edgetx"), (r > 0 ? "◀ " : "") + "Sound " + side(r) + (r > 0 ? "" : " ▶"));
+      setText($("edgetx"), r > 0 ? "◀ Sound" : "Sound ▶");
     }
     // radar: forward is up; power per 10 degrees, world bearings turned into the rover's frame
     const pw = s.power || [];
@@ -338,23 +361,20 @@
       list.append(p); return;
     }
     for (const h of hist) {
+      const a = h.label ? alertOf(h) : null;
       const b = document.createElement("button");
-      b.type = "button"; b.className = "run";
+      b.type = "button"; b.className = "run"; if (a) b.dataset.kind = a.kind;
       const th = document.createElement("span"); th.className = "thumb";
       if (h.picture) { const im = document.createElement("img"); im.loading = "lazy"; im.alt = ""; im.src = `/runs/${h.id}.jpg`; th.append(im); }
-      else th.innerHTML = icon(iconFor(h.label, h.sound));
+      else th.innerHTML = a ? iconOf(a, h.label) : icon("i-ear");
       const tx = document.createElement("span"); tx.className = "tx";
       const t1 = document.createElement("span"); t1.className = "t1";
       const dot = document.createElement("i"); if (!h.label) dot.className = "q";
-      t1.append(dot, h.label || "Nothing heard");
-      const t2 = document.createElement("span"); t2.className = "t2"; t2.textContent = fmtDay(whenOf(h));
-      const t3 = document.createElement("span"); t3.className = "t3 num";
-      t3.textContent = `${signed(h.gain_db)} dB · ${Number(h.metres).toFixed(1)} m · ${plural(h.moves, "move")}` + (h.synthetic ? " · synthetic hearing" : "");
+      t1.append(dot, a ? a.title : "Nothing heard");
+      const t2 = document.createElement("span"); t2.className = "t2"; t2.textContent = (a && a.room ? a.room + " · " : "") + fmtDay(whenOf(h));
+      const t3 = document.createElement("span"); t3.className = "t3";
+      t3.textContent = h.synthetic ? "Simulated hearing" : "";
       tx.append(t1, t2, t3);
-      if (h.stopped_because) {
-        const t4 = document.createElement("span"); t4.className = "t2 why";
-        t4.textContent = "Stopped: " + h.stopped_because; tx.append(t4);
-      }
       b.append(th, tx);
       b.insertAdjacentHTML("beforeend", icon("i-chev"));
       b.onclick = () => openRun(h);
@@ -366,7 +386,7 @@
     try {
       const r = await fetch(`/runs/${h.id}.json`);
       const rep = await r.json();
-      showFound({ rep, id: h.id, picture: h.picture, fresh: false, sound: h.sound, when: whenOf(h) });
+      showFound({ rep, id: h.id, picture: h.picture, fresh: false, when: whenOf(h) });
     } catch (e) { /* stays closed */ }
   }
 
@@ -389,7 +409,7 @@
       const rep = await r.json(), h = (s.history || []).find((x) => x.id === id);
       const when = h ? whenOf(h) : Date.now();
       openMenu(false); $("histsheet").hidden = true;
-      showFound({ rep, id, picture: !!(h && h.picture), fresh: Date.now() - when < 600000, sound: id.slice(16), when });
+      showFound({ rep, id, picture: !!(h && h.picture), fresh: Date.now() - when < 600000, when });
     } catch (e) { /* the start page is still there */ }
   }
 
@@ -436,21 +456,55 @@
   }
 
   // ---- the alert sheet ----------------------------------------------------------------------------------------
-  function showFound({ rep, id, picture, fresh, sound, when }) {
-    const sheet = $("found");
+  function showFound({ rep, id, picture, fresh, when }) {
+    const sheet = $("found"), a = alertOf(rep);
     const label = rep.label || (rep.heard && rep.heard[0] && rep.heard[0].name) || "A sound";
-    $("f-icon").innerHTML = icon(iconFor(label, sound));
-    setText($("f-eyebrow"), fresh ? "Soniq found it" : "Earlier run · " + fmtDay(when));
-    setText($("f-title"), label);
+    const at = rep.heard_at ? rep.heard_at * 1000 : when, recent = Date.now() - at < HOUR;
+    sheet.dataset.kind = a.kind;
+    sheet.dataset.level = recent ? a.kind : "";
+    setText($("f-level"), !recent ? "Earlier alert" : LEVEL[a.kind] || "Soniq found it");
+    setText($("f-title"), a.title);
+    showWhen = () => setText($("f-where"), (a.room ? a.room + " · " : "") + (rep.heard_at ? heardAgo(at) : recent ? fmtTime(at) : fmtDay(at)));
+    showWhen();
+    const img = $("f-img");
+    img.hidden = !picture;
+    img.onerror = () => { img.hidden = true; }; // the dark panel stays, never a broken picture
+    if (picture) img.src = `/runs/${id}.jpg`; else img.removeAttribute("src");
+    const src = rep.audio_source || "", marks = [];
+    if (a.sure === "guess") marks.push("Best guess, not certain.");
+    if (!picture) marks.push(/^offline/.test(src) ? "Practice run, so there's no picture." : "No picture this time.");
+    else if (!rep.camera) marks.push("The camera has no description this time.");
+    if (/synthetic/.test(src)) marks.push("Simulated hearing.");
+    setText($("f-marks"), marks.join(" "));
+
+    // what to do. For smoke it goes on the picture, where nobody misses it. An old alert has none
+    const todo = recent ? a.todo : "", cut = todo.indexOf(". ") + 1 || todo.length;
+    const urgent = a.kind === "smoke" && recent;
+    $("f-do").hidden = !urgent;
+    setText($("f-do"), urgent ? todo.slice(0, cut) : "");
+    const then = a.sure === "no" ? "Soniq isn't sure what this sound is." : urgent ? todo.slice(cut).trim() : todo;
+    $("f-then").hidden = !then;
+    setText($("f-then"), then);
+
+    // one sentence from the camera, word for word. The rest is under Details
+    const saw = a.saw !== undefined ? a.saw : rep.camera || "";
+    $("f-saw").hidden = !saw;
+    setText($("f-from"), a.wide ? "From the wider view, not this close-up" : "What the camera saw");
+    setText($("f-say"), saw);
+    $("f-full").hidden = !rep.camera;
+    setText($("f-full"), rep.camera ? "All the camera said: " + rep.camera : "");
+    readyToSend(a, rep, picture ? `/runs/${id}.jpg` : "", at);
+    // in an emergency, reaching someone matters more than closing the alert
+    const sendFirst = urgent && !$("f-send").hidden;
+    $("f-acts").className = "last" + (sendFirst ? " send" : "");
+
+    // behind Details: how Soniq got there
     const others = (rep.heard || []).filter((h) => h.name !== label).slice(0, 2).map((h) => h.name);
     setText($("f-also"), others.length ? "Also sounds like " + others.join(", ").toLowerCase() : "");
-    $("f-fig").hidden = !picture;
     const stops = (rep.track || []).filter((t) => t.kind !== "via" && t.bearing != null);
     const fm = $("f-map");
     fm.hidden = !stops.length;
     fm.innerHTML = stops.length ? soundMap(stops, rep.estimate, null, 340, 200) : "";
-    if (picture) $("f-img").src = `/runs/${id}.jpg`;
-    setText($("f-say"), rep.camera ? `“${rep.camera}”` : "");
     const facts = $("f-facts"); facts.innerHTML = "";
     const add = (k, v) => { const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = v; facts.append(dt, dd); };
     if (rep.heard && rep.heard[0]) add("YAMNet", `${label} · ${scoreOf(rep.heard, label)}`);
@@ -458,17 +512,51 @@
     add("Went", `${Number(rep.metres).toFixed(1)} m in ${plural(rep.moves, "move")}`);
     add("Took", `${Math.round(rep.seconds)} s`);
     add("Stopped", rep.stopped_because || "–");
-    const synth = /synthetic/.test(rep.audio_source || "");
-    setText($("f-note"), (rep.camera ? "" : picture ? "No camera description this run. " : "No camera in this setup. ")
-      + (synth ? "Hearing in this run is synthetic: " : "Hearing: ") + shortSource(rep.audio_source) + ".");
+    setText($("f-note"), (/synthetic/.test(src) ? "Hearing in this run is synthetic: " : "Hearing: ") + shortSource(src) + ".");
+    alertDetails(false);
     sheet.querySelector(".flash").hidden = !fresh;
     sheet.hidden = false;
+    sheet.querySelector(".card").scrollTop = 0;
     $("f-ok").focus({ preventScroll: true });
     if (fresh) {
       if (navigator.vibrate) navigator.vibrate([400, 150, 400, 150, 800]);
-      notify(label, rep.camera || `${signed(rep.level_end_db - rep.level_start_db)} dB louder where it stopped.`);
+      notify(a.title + (a.room ? ", " + a.room.toLowerCase() : ""), a.kind === "smoke" ? a.todo : rep.camera || a.todo || "Tap to see what it found.");
     }
   }
+  // how long ago Soniq first heard it. It doesn't know if the sound is still going, so it never says so
+  let showWhen = null;
+  function heardAgo(t) {
+    const min = Math.max(0, Math.floor((Date.now() - t) / 60000));
+    return min < 1 ? "Heard just now" : min < 60 ? `Heard ${min} min ago` : "Heard " + fmtDay(t);
+  }
+  setInterval(() => { if (showWhen && !$("found").hidden) showWhen(); }, 5000);
+
+  // "Send to someone" opens the phone's own share sheet: the person picks who, and Soniq sends nothing by itself.
+  // Only the words and the picture go. Never a link: whoever has Soniq's link can start runs.
+  let toSend = null;
+  function readyToSend(a, rep, pic, at) {
+    const pretend = /synthetic|simulat|offline/.test(rep.audio_source || "") ? "This is a Soniq test in a simulation, not a real alert. " : "";
+    const mine = toSend = { text: `${pretend}Soniq heard: ${a.title}${a.room ? ", " + a.room.toLowerCase() : ""}.${a.sure === "guess" ? " Best guess, not certain." : ""} ${rep.heard_at ? "First heard" : "Found"} ${fmtDay(at)}.` };
+    const can = (d) => { try { return !!navigator.share && (!navigator.canShare || navigator.canShare(d)); } catch (e) { return false; } };
+    $("f-send").hidden = !can(mine);
+    if ($("f-send").hidden || !pic || !navigator.canShare) return;
+    // fetched now, because the share sheet only opens straight from a tap
+    fetch(pic).then((r) => (r.ok ? r.blob() : null)).then((b) => {
+      if (!b || toSend !== mine) return;
+      const both = { text: mine.text, files: [new File([b], "soniq.jpg", { type: "image/jpeg" })] };
+      if (can(both)) toSend = both;
+    }).catch(() => { /* the words still go */ });
+  }
+  $("f-send").onclick = () => { if (toSend) navigator.share(toSend).catch(() => { /* closed without sending */ }); };
+
+  function alertDetails(open) {
+    $("f-more").hidden = !open;
+    $("f-details").setAttribute("aria-expanded", String(open));
+    setText($("f-details"), open ? "Hide details" : "Details");
+    const card = $("found").querySelector(".card");
+    if (open) card.scrollTop += $("f-more").getBoundingClientRect().top - card.getBoundingClientRect().top;
+  }
+  $("f-details").onclick = () => alertDetails($("f-more").hidden);
   $("f-ok").onclick = () => { $("found").hidden = true; };
   $("found").addEventListener("click", (e) => { if (e.target.id === "found") $("found").hidden = true; });
   document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (!$("found").hidden) $("found").hidden = true; else if (!$("histsheet").hidden) openHist(false); else if (!$("menu").hidden) openMenu(false); });
@@ -517,7 +605,7 @@
   $("seereport").onclick = () => {
     if (!s || !s.report) return;
     const item = (s.history || []).find((h) => h.id === s.run_id);
-    showFound({ rep: s.report, id: s.run_id, picture: item ? item.picture : false, fresh: false, sound: s.sound, when: item ? whenOf(item) : Date.now() });
+    showFound({ rep: s.report, id: s.run_id, picture: item ? item.picture : false, fresh: false, when: item ? whenOf(item) : Date.now() });
   };
 
   async function openHist(open) {
@@ -536,6 +624,13 @@
     $("gear").setAttribute("aria-expanded", String(open));
     (open ? $("menux") : $("gear")).focus({ preventScroll: true });
   }
+  $("more").onclick = () => {
+    const open = $("details").hidden;
+    $("details").hidden = !open;
+    $("more").setAttribute("aria-expanded", String(open));
+    setText($("more"), open ? "Hide details" : "Details");
+    if (open) $("more").scrollIntoView({ block: "start", behavior: "smooth" });
+  };
   $("gear").onclick = () => openMenu(true);
   $("menux").onclick = () => openMenu(false);
   $("menu").addEventListener("click", (e) => { if (e.target.id === "menu") openMenu(false); });

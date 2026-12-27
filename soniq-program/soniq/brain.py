@@ -103,6 +103,7 @@ class Report:
     stopped_because: str = ""
     camera: Optional[str] = None
     seconds: float = 0.0
+    heard_at: Optional[float] = None  # when it first heard the sound (seconds since 1970), for "heard 2 min ago"
     audio_source: str = ""
     method: str = ""
     estimate: Optional[dict] = None  # where the heard directions cross (sound map)
@@ -355,6 +356,7 @@ class Brain:
             rep.seconds = round(time.time() - t0, 1)
             self.phase("quiet")
             return rep
+        rep.heard_at = round(time.time(), 1)
         rep.heard_first = self._names(first)
         self.plan.forget_heard_water()
         self._mind_water(rep.heard_first)

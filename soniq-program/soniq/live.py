@@ -17,7 +17,9 @@ from typing import Optional
 
 import numpy as np
 
+from .alert import alert_for, plain_name
 from .audio import level_db
+from .brain import UNSURE, Report
 
 LABELS = {"slow_leak": "Slow leak", "burst_pipe": "Burst pipe", "fire_alarm": "Fire alarm", "crying_baby": "Crying baby"}
 
@@ -141,7 +143,7 @@ class Hub:
         if "heard" in info:
             kw["heard"] = info["heard"]
         if "report" in info:
-            kw["report"] = info["report"]
+            kw["report"] = self.with_alert(info["report"])
         if "estimate" in info:
             kw["estimate"] = info["estimate"]
         st = info.get("step")
@@ -176,6 +178,16 @@ class Hub:
             self.frame, self.frame_at = jpg, time.time()
             self.seq += 1
 
+    def with_alert(self, rep: dict) -> dict:
+        """The report with what the alert says first (alert.py). Worked out here, so older reports get it too."""
+        return {**rep, "alert": alert_for(rep, self.plan)}
+
+    @staticmethod
+    def sounds_like(s: dict) -> str:
+        """What it sounds like so far, in plain words, while Soniq is still on its way. "" while it can't tell."""
+        label = Report(heard=s["heard"] or s["now_heard"] or s["heard_first"]).label
+        return "" if label in ("", UNSURE) else plain_name(label)
+
     def busy(self) -> bool:
         return self.thread is not None and self.thread.is_alive()
 
@@ -185,6 +197,7 @@ class Hub:
             s = dict(self.s)
             s["seq"] = self.seq
             s["frame_at"] = self.frame_at
+        s["sounds_like"] = self.sounds_like(s)
         s.update({"mode": self.mode, "place": self.place, "needs_sound": self.needs_sound,
                   "sounds": [{"key": k, "label": LABELS.get(k, k), "kind": v.get("kind", "")}
                              for k, v in self.sounds.items()],
@@ -342,11 +355,12 @@ class Hub:
             self._bump(audio_source=robot.describe_source())
             rep = Brain(w, self.plan, log=self.log, phase=self.phase).run()
             base = self.save(rep, robot, sound or "live", w.picture)
+            found = self.with_alert(rep.to_dict())
             self._bump(run_id=os.path.basename(base), ended_at=time.time(),
-                       phase="found" if rep.heard else "quiet", report=rep.to_dict())
+                       phase="found" if rep.heard else "quiet", report=found)
             if rep.heard and self.on_found:
                 try:  # sends in the background; the run is already saved and on screen
-                    self.on_found(rep.to_dict(), os.path.basename(base), picture=bool(w.picture), practice=self.mode == "offline")
+                    self.on_found(found, os.path.basename(base), picture=bool(w.picture), practice=self.mode == "offline")
                 except Exception as e:
                     print(f"  phone alert not sent: {e}", flush=True)
         except Stopped:
@@ -368,7 +382,7 @@ class Hub:
                 continue
             gain = (r.get("level_end_db") or 0) - (r.get("level_start_db") or 0)
             out.append({"id": name, "when": when, "when_ms": int(os.path.getmtime(p) * 1000), "sound": name[16:], "headline": r.get("headline", ""),
-                        "label": r.get("label", ""), "heard": r.get("heard", [])[:3], "camera": r.get("camera"),
+                        "label": r.get("label", ""), "alert": alert_for(r, self.plan) if r.get("label") else None, "heard": r.get("heard", [])[:3], "camera": r.get("camera"),
                         "gain_db": round(gain, 1), "metres": r.get("metres", 0), "moves": r.get("moves", 0),
                         "seconds": r.get("seconds", 0), "stopped_because": r.get("stopped_because", ""),
                         "synthetic": "synthetic" in (r.get("audio_source") or ""),

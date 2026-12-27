@@ -229,5 +229,14 @@
       1.15,
       1.7
     ]
+  },
+  "rooms_note": "What the alert calls each part of the home, as boxes like the ones above. Yours to rename. Spots in no box get no name, so leave gaps where one part runs into the next.",
+  "rooms": {
+    "Bedroom": [[-0.55, 1.75, 1.95, 2.94]],
+    "Kitchen": [[1.6, -1.4, 4.94, 1.6], [2.1, 1.6, 4.94, 2.94]],
+    "Laundry corner": [[2.2, -2.94, 4.94, -1.6]],
+    "Front door": [[-1.2, -2.94, 1.7, -1.7]],
+    "Living room": [[-4.94, -2.94, -1.5, 1.6]],
+    "Dining table": [[-4.94, 1.6, -0.7, 2.94]]
   }
 }

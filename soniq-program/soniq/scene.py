@@ -24,6 +24,7 @@ class FloorPlan:
     z: float = 0.06
     doorways: dict[str, tuple[float, float]] = field(default_factory=dict)  # middle of each open doorway
     water: dict[str, Pool] = field(default_factory=dict)  # puddles the floor plan shows
+    rooms: dict[str, list[Box]] = field(default_factory=dict)  # what the alert calls each part of the home
     maybe_wet: list = field(default_factory=list)  # where water could be this run, going by the sound
     look_aside: bool = False  # it sounds like water and nothing says how far off it is: listen from the side first
     refused: list = field(default_factory=list)  # spots the sim wouldn't drive to this run
@@ -43,7 +44,15 @@ class FloorPlan:
             z=r.get("z", 0.06),
             doorways={k: tuple(v) for k, v in d.get("doorways", {}).items()},
             water={k: tuple(v) for k, v in d.get("water", {}).items()},
+            rooms={k: [tuple(b) for b in v] for k, v in d.get("rooms", {}).items()},
         )
+
+    def room_at(self, p) -> str:
+        """The name of the part of the home p is in, or "" when it's in none."""
+        for name, boxes in self.rooms.items():
+            if any(x0 <= p[0] <= x1 and y0 <= p[1] <= y1 for x0, y0, x1, y1 in boxes):
+                return name
+        return ""
 
     # -- water: the rover would drive right over it, and that would ruin it ----------------------------------------
     def water_gap(self, p) -> float:

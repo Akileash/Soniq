@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#FAFAFA">
+<meta name="theme-color" content="#0C0C0E">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="Soniq">
 <meta name="description" content="Soniq hears a sound, goes to it, and tells you what it found.">
 <title>Soniq</title>
@@ -43,39 +43,42 @@
       <img class="logo" src="/icons/icon-192.png" alt="" width="40" height="40">
       <h1>Soniq</h1>
     </div>
-    <span class="pill" id="pill"><i></i><span id="pilltx">Connecting</span></span>
     <button class="gear" id="hist" type="button" aria-label="Past reports" aria-haspopup="dialog" aria-expanded="false"><svg class="ic"><use href="#i-history"/></svg></button>
     <button class="gear" id="gear" type="button" aria-label="Settings" aria-haspopup="dialog" aria-expanded="false"><svg class="ic"><use href="#i-gear"/></svg></button>
   </header>
 
   <section class="view" id="view" aria-label="Rover view">
-    <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
     <img id="frame" alt="Rover front camera" hidden>
     <div class="rings" id="rings" aria-hidden="true"><b></b><b></b><b></b><i></i></div>
-    <div class="chip" id="chip"><i></i><span id="chiptx">Connecting</span></div>
     <div class="dir" id="dir" hidden aria-live="off">
       <div class="line"></div>
       <div class="mark" id="mark"><span class="num" id="marktx">Sound</span><b></b></div>
       <div class="edge" id="edge"><span class="num" id="edgetx"></span></div>
     </div>
-    <svg class="radar" id="radar" viewBox="-50 -50 100 100" hidden aria-label="Direction the 16-mic array hears">
-      <circle r="44" class="r1"/><circle r="28" class="r2"/>
-      <path id="radarshape" d=""/>
-      <line id="radarline" x1="0" y1="0" x2="0" y2="-40"/>
-      <circle r="3.2" class="me"/>
-    </svg>
-    <div class="meter" id="meter" aria-label="Loudness above the room">
-      <span>Room</span>
-      <div class="bar"><b id="meterfill"></b></div>
-      <span class="num" id="meterval">Louder</span>
+    <div class="over">
+      <div class="chip" id="chip"><i></i><span id="chiptx">Connecting</span></div>
+      <div class="status" aria-live="polite">
+        <h2 id="state">Connecting</h2>
+        <p id="reason">Looking for Soniq on this network.</p>
+      </div>
+      <div class="loud" id="loudbar" aria-hidden="true" hidden><b id="loud"></b></div>
     </div>
   </section>
 
-  <section class="status" aria-live="polite">
-    <h2 id="state">Connecting</h2>
-    <p id="reason">Looking for Soniq on this network.</p>
-  </section>
+  <button class="now" id="now" type="button" hidden>
+    <span class="k" id="now-sub"></span>
+    <span class="v"><b id="now-name"></b><small id="now-room" hidden></small></span>
+    <svg class="ic" id="now-chev"><use href="#i-chev"/></svg>
+  </button>
 
+  <div class="bottom">
+    <button class="act stop wide" id="act" type="button" hidden><svg class="ic"><use href="#i-stop"/></svg>Stop</button>
+    <button class="act wide" id="seereport" type="button" hidden>See the alert</button>
+    <button class="link" id="more" type="button" aria-expanded="false" aria-controls="details">Details</button>
+    <p class="tag" id="tag" hidden>Simulated hearing</p>
+  </div>
+
+  <div class="details" id="details" hidden>
   <section class="heard" aria-label="What Soniq heard">
     <div class="metrics">
       <div><small>Sound</small><b id="m-sound">–</b><em id="m-sound-sub">YAMNet</em></div>
@@ -83,11 +86,34 @@
       <div><small>Moved</small><b class="num" id="m-moved">–</b><em id="m-moved-sub">0 moves</em></div>
     </div>
   </section>
-
-  <div class="bottom">
-    <button class="act stop wide" id="act" type="button" hidden><svg class="ic"><use href="#i-stop"/></svg>Stop</button>
-    <button class="act wide" id="seereport" type="button" hidden>See the report</button>
-    <p class="tag" id="tag" hidden>Simulated hearing</p>
+  <section class="ears" aria-label="How loud it is, and where from">
+    <svg class="radar" id="radar" viewBox="-50 -50 100 100" hidden aria-label="Direction the 16-mic array hears">
+      <circle r="44" class="r1"/><circle r="28" class="r2"/>
+      <path id="radarshape" d=""/>
+      <line id="radarline" x1="0" y1="0" x2="0" y2="-40"/>
+      <circle r="3.2" class="me"/>
+    </svg>
+    <div class="meter" id="meter" aria-label="Loudness above the room">
+      <span id="meterroom">Room</span>
+      <div class="bar"><b id="meterfill"></b></div>
+      <span class="num" id="meterval">Louder</span>
+    </div>
+  </section>
+  <section class="smap" id="smap" hidden aria-label="Sound map">
+    <div class="row"><span class="sec">Sound map</span><span class="note" id="smapn"></span></div>
+    <div class="mapbox" id="mapbox"></div>
+    <p class="note">Built only from what Soniq heard: each dot is a stop (darker is louder), each green line the way the 16-mic array heard it. The ring is where those lines cross. It doesn't see walls; driving around furniture uses the scene layout.</p>
+  </section>
+  <section class="think" id="think" hidden aria-label="How Soniq is deciding">
+    <div class="row"><span class="sec">How Soniq is deciding</span><span class="note" id="thinkn"></span></div>
+    <ol class="steps" id="steps"></ol>
+    <p class="note" id="thinknote"></p>
+  </section>
+  <section class="says" id="says">
+    <div class="row"><span class="sec">Camera says</span><span class="num when" id="saywhen"></span></div>
+    <blockquote id="saytx">No picture yet.</blockquote>
+    <p class="note" id="saynote"></p>
+  </section>
   </div>
 </div>
 
@@ -106,22 +132,6 @@
     </section>
 
     <button class="resetbtn" id="reset" type="button"><svg class="ic"><use href="#i-reset"/></svg><span>Reset<small id="resetnote">Stops, clears the screen and drives back to the start</small></span></button>
-
-  <section class="smap" id="smap" hidden aria-label="Sound map">
-    <div class="row"><span class="sec">Sound map</span><span class="note" id="smapn"></span></div>
-    <div class="mapbox" id="mapbox"></div>
-    <p class="note">Built only from what Soniq heard: each dot is a stop (darker is louder), each green line the way the 16-mic array heard it. The ring is where those lines cross. It doesn't see walls; driving around furniture uses the scene layout.</p>
-  </section>
-  <section class="think" id="think" hidden aria-label="How Soniq is deciding">
-    <div class="row"><span class="sec">How Soniq is deciding</span><span class="note" id="thinkn"></span></div>
-    <ol class="steps" id="steps"></ol>
-    <p class="note" id="thinknote"></p>
-  </section>
-  <section class="says" id="says">
-    <div class="row"><span class="sec">Camera says</span><span class="num when" id="saywhen"></span></div>
-    <blockquote id="saytx">No picture yet.</blockquote>
-    <p class="note" id="saynote"></p>
-  </section>
 
     <footer class="foot">
       <div class="tools">
@@ -149,16 +159,33 @@
 <div class="sheet" id="found" role="dialog" aria-modal="true" aria-labelledby="f-title" hidden>
   <div class="flash" aria-hidden="true"></div>
   <div class="card">
-    <div class="badge" id="f-icon"><svg class="ic"><use href="#i-ear"/></svg></div>
-    <div class="eyebrow" id="f-eyebrow">Soniq found it</div>
-    <h3 id="f-title">Smoke detector</h3>
-    <p class="also" id="f-also"></p>
-    <figure id="f-fig" hidden><img id="f-img" alt="What the rover's camera saw when it stopped"></figure>
-    <blockquote id="f-say"></blockquote>
-    <div class="mapbox small" id="f-map" hidden></div>
-    <dl class="facts" id="f-facts"></dl>
-    <p class="note" id="f-note"></p>
-    <button class="act wide" id="f-ok" type="button">Got it</button>
+    <div class="hero" id="f-hero">
+      <img id="f-img" alt="What the rover's camera saw when it stopped" hidden>
+      <div class="over">
+        <p class="level" id="f-level">Soniq found it</p>
+        <h3 id="f-title">Smoke alarm</h3>
+        <p class="where" id="f-where"></p>
+        <p class="do" id="f-do" hidden></p>
+      </div>
+    </div>
+    <p class="then" id="f-then" hidden></p>
+    <div class="saw" id="f-saw" hidden>
+      <small id="f-from"></small>
+      <p id="f-say"></p>
+    </div>
+    <p class="marks" id="f-marks"></p>
+    <div id="f-more" hidden>
+      <p class="full" id="f-full" hidden></p>
+      <p class="also" id="f-also"></p>
+      <div class="mapbox small" id="f-map" hidden></div>
+      <dl class="facts" id="f-facts"></dl>
+      <p class="note" id="f-note"></p>
+    </div>
+    <div class="last" id="f-acts">
+      <button class="act" id="f-ok" type="button">Got it</button>
+      <button class="act" id="f-send" type="button" hidden>Send to someone</button>
+      <button class="link" id="f-details" type="button" aria-expanded="false" aria-controls="f-more">Details</button>
+    </div>
   </div>
 </div>
 </div>

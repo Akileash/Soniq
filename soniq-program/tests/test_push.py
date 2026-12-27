@@ -80,11 +80,13 @@ def test_it_signs_who_is_sending(tmp_path):
 
 def test_words_only_say_what_the_run_did():
     m = message_for(FOUND, "20261226-120000-fire_alarm", picture=True, practice=False)
-    assert m == {"title": "Soniq heard: Smoke alarm", "body": "It drove over and took a picture. Tap to see it.",
+    assert m == {"title": "Soniq heard: Smoke alarm", "body": "Get out now. Tap to see the picture.",
                  "path": "/?run=20261226-120000-fire_alarm"}
+    assert message_for(FOUND, "r", picture=False, practice=False)["body"] == "Get out now. Tap to see what it found."
+    assert message_for(FOUND, "r", picture=True, practice=True)["body"] == "Practice run. It drove over and took a picture. Tap to see it."
 
     def body(picture=True, practice=False, **kw):
-        return message_for({**FOUND, **kw}, "r", picture=picture, practice=practice)["body"]
+        return message_for({**FOUND, "label": "Doorbell", **kw}, "r", picture=picture, practice=practice)["body"]
     assert "picture" not in body(picture=False)
     assert body(metres=0.0).startswith("It listened from where it was")
     assert body(stopped_because="move limit reached").startswith("It drove toward it")
@@ -231,7 +233,7 @@ def hub(tmp_path):
 
     def act(name):
         return lambda *a: calls.append(name) or (True, name)
-    return types.SimpleNamespace(calls=calls, runs_dir=str(tmp_path), frame=b"jpg", last_client=0.0, snapshot=lambda: {"phase": "idle"},
+    return types.SimpleNamespace(calls=calls, with_alert=lambda r: r, runs_dir=str(tmp_path), frame=b"jpg", last_client=0.0, snapshot=lambda: {"phase": "idle"},
                                  history=lambda n: [], start=act("start"), pick=act("pick"), reset=act("reset"),
                                  go_home=act("home"), stop=act("stop"))
 

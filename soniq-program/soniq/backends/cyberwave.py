@@ -20,6 +20,7 @@ from typing import Optional
 import numpy as np
 
 from .. import aim
+from ..alert import WIDER
 from ..audio import SAMPLE_RATE
 from ..scene import FloorPlan
 
@@ -40,7 +41,6 @@ NO_PICTURE = " If there is no picture with this message, answer only: NO PICTURE
 ZOOMED = (" The picture is a zoomed-in part of the camera's view, with what Soniq turned to near the middle, "
           "so what is near the middle matters most.")
 WIDEST = 115.0  # how wide a picture may get to fit a whole piece of furniture, in degrees
-WIDER = "In the wider view, not this close-up: "
 
 STOPS_SHORT_M = 0.11  # measured on the sim, Dec 23 2026: every drive ended 0.11 to 0.12 m before its goal
 

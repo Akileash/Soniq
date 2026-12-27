@@ -111,6 +111,8 @@ def make_handler(hub: Hub, push=None, key: str | None = None):
                 full = os.path.join(hub.runs_dir, name)
                 if RUN_FILE.match(name) and os.path.isfile(full):
                     with open(full, "rb") as f:
+                        if name.endswith(".json"):
+                            return self._json(hub.with_alert(json.load(f)))
                         return self._send(200, f.read(), TYPES.get(os.path.splitext(name)[1]) or
                                           mimetypes.guess_type(name)[0] or "application/octet-stream", "max-age=86400")
                 return self._send(404, b"not found", "text/plain")

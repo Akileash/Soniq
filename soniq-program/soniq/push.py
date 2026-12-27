@@ -27,7 +27,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from .brain import UNSURE
+from .alert import alert_for, arrived
 
 CONTACT = "https://github.com/Akileash/Soniq"  # push services want to know which project is sending
 # the push services browsers use. Soniq only ever sends to these, whatever address a phone hands it
@@ -36,8 +36,6 @@ ORIGIN = re.compile(r"^https://[a-z0-9.-]+(:\d+)?$")
 TEMPORARY = ".trycloudflare.com"  # these addresses change every time Soniq starts
 MAX_PHONES = 10
 KEEP_S = 3600  # a phone that's off gets the alert if it comes back within an hour
-ARRIVED = ("it's right by the sound", "it came round to the sound", "no longer getting louder")
-SHORT = {"Smoke detector, smoke alarm": "Smoke alarm"}
 
 
 def b64(raw: bytes) -> str:
@@ -73,20 +71,24 @@ def encrypt(text: bytes, p256dh: str, auth: str, *, salt: Optional[bytes] = None
 
 def message_for(rep: dict, run_id: str, *, picture: bool, practice: bool) -> dict:
     """What the lock screen says. Only what this run did."""
-    label = rep.get("label") or ""
-    unsure = not label or label == UNSURE
-    title = "Soniq heard something" if unsure else "Soniq heard: " + SHORT.get(label, label.split(",")[0])
-    why = rep.get("stopped_because") or ""
+    a = rep.get("alert") or alert_for(rep)
+    unsure = a["sure"] == "no"
+    if a["room"]:
+        title = ("Unclear sound, " if unsure else a["title"] + ", ") + a["room"].lower()
+    else:
+        title = "Soniq heard something" if unsure else "Soniq heard: " + a["title"]
     moved = (rep.get("metres") or 0) >= 0.1
     if rep.get("kept_off_water"):
         did = "It stopped short of the water"
     elif not moved:
         did = "It listened from where it was"
-    elif why.startswith(ARRIVED):
+    elif arrived(rep):
         did = "It drove over"
     else:
         did = "It drove toward it"
     body = did + (" and took a picture. Tap to see it." if picture else ". Tap to see what it found.")
+    if a["kind"] == "smoke" and not practice:  # the first thing to know, before how Soniq got there
+        body = a["todo"].split(". ")[0] + (". Tap to see the picture." if picture else ". Tap to see what it found.")
     if unsure:
         body = "It isn't sure what. " + body
     if practice:
