@@ -1,0 +1,118 @@
+{
+  "name": "Soniq close-up",
+  "slug": "earbot/workflows/soniq-close-up",
+  "is_active": false,
+  "execution_target": "simulation",
+  "simulation_backend": "mujoco",
+  "run_on_edge": false,
+  "params": [
+    {
+      "name": "prompt",
+      "type": "string",
+      "default": "Describe what you can see in this picture in one or two short sentences.",
+      "required": false,
+      "description": "What to ask the camera model"
+    },
+    {
+      "name": "frames",
+      "type": "array",
+      "default": [],
+      "required": false,
+      "description": "The picture for the model: one item with image_base64"
+    },
+    {
+      "name": "picture",
+      "type": "string",
+      "default": "",
+      "required": false,
+      "description": "The same picture as a data URL, saved to Captures"
+    }
+  ],
+  "description": "Describes the exact picture Soniq puts in its alert. Soniq sends the picture in as a run param, the camera model describes it, and the picture is saved to Captures with its description. No motion, no camera grab. Keep INACTIVE between runs.",
+  "nodes": [
+    {
+      "id": "trigger_0",
+      "name": "Start the workflow manually from editor controls.",
+      "node_type": "trigger",
+      "trigger_type": "manual",
+      "parameters": {},
+      "input_mappings": {}
+    },
+    {
+      "id": "call_model_1",
+      "name": "Describe the picture Soniq sent",
+      "node_type": "call_model",
+      "trigger_type": null,
+      "parameters": {},
+      "input_mappings": {
+        "frames": {
+          "mode": "expression",
+          "expression": "{params.frames}"
+        },
+        "prompt": {
+          "mode": "expression",
+          "expression": "{params.prompt}"
+        }
+      },
+      "model": "openai/models/gpt-54-nano"
+    },
+    {
+      "id": "create_attachment_2",
+      "name": "Save the picture with its description",
+      "node_type": "create_attachment",
+      "trigger_type": null,
+      "parameters": {},
+      "input_mappings": {
+        "name": {
+          "mode": "value",
+          "value": "soniq-close-up.jpg"
+        },
+        "prompt": {
+          "mode": "expression",
+          "expression": "{params.prompt}"
+        },
+        "result": {
+          "mode": "expression",
+          "expression": "{call_model_1.result}"
+        },
+        "metadata": {
+          "mode": "value",
+          "value": {
+            "label": "Close-up cut from the sim's own camera picture. Hearing is simulated.",
+            "soniq": "arrival"
+          }
+        },
+        "twin_uuid": {
+          "mode": "value",
+          "value": "451a1d71-40ad-4af5-81c7-e12c364027ed"
+        },
+        "source_url": {
+          "mode": "expression",
+          "expression": "{params.picture}"
+        },
+        "capture_type": {
+          "mode": "value",
+          "value": "soniq_arrival"
+        },
+        "environment_uuid": {
+          "mode": "value",
+          "value": "219b289b-e122-4832-86ba-f5811d1b0933"
+        }
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from": "trigger_0",
+      "from_port": "main",
+      "to": "call_model_1",
+      "to_port": "main"
+    },
+    {
+      "from": "call_model_1",
+      "from_port": "main",
+      "to": "create_attachment_2",
+      "to_port": "main"
+    }
+  ]
+}
