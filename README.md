@@ -2,6 +2,8 @@
 
 **A home robot that hears the house for people who can't.**
 
+**[Try it in your browser](https://akileash.github.io/Soniq/)**: pick a sound and watch Soniq find it. Nothing to install. It replays saved Cyberwave runs.
+
 A smoke alarm goes off in another room. If you're deaf or hard of hearing, you may never know. Soniq hears it, works out where it's coming from, drives there by itself, turns its camera to look, and shows you the picture on your phone.
 
 ![What Soniq's camera saw at each sound](images/soniq-close-ups.jpg)
