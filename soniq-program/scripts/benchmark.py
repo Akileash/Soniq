@@ -1,5 +1,5 @@
 """Offline benchmark: 8 runs per test sound in the offline home (SYNTHETIC hearing).
-python3 scripts/benchmark.py [--loudness-only] [sound ...] > docs/offline-benchmark-<method>.json"""
+python3 scripts/benchmark.py [--rl | --loudness-only] [sound ...] > docs/offline-benchmark-<method>.json"""
 import json, os, sys, statistics as st
 import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -11,8 +11,9 @@ from soniq.search import WATERSIDE_M
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 SCENE = os.path.join(ROOT, "scenes", "soniq_home.json")
 array = "--loudness-only" not in sys.argv
+planner = "rl" if "--rl" in sys.argv else "rules"  # the numbers in the README are the hand-written rules
 namer = SoundNamer(os.path.join(ROOT, "models", "yamnet.tflite"))
-out = {"method": "direction (16-mic SRP-PHAT) + loudness" if array else "loudness gradient",
+out = {"method": "direction (16-mic SRP-PHAT) + loudness" if array else "loudness gradient", "planner": planner,
        "found": "stopped within 0.8 m of the sound, or at the water's edge within 1.6 m of a sound that has a puddle around it, with no wall in between",
        "driest": "the smallest distance between the rover's edge and any puddle, over the whole drive (cm)",
        "pictured": "the camera then faced within 25 degrees of the sound, from under 1.8 m, with no wall in between"}
@@ -23,7 +24,7 @@ for snd in [a for a in sys.argv[1:] if not a.startswith("-")] or ["fire_alarm", 
         reach = float(np.linalg.norm(np.asarray(h.plan.nearest_free(tuple(h.source))) - h.source))
         way, go = [np.array(h.pos)], h.go
         h.go = lambda p: (go(p), way.append(np.array(h.pos)))[0]
-        r = Brain(h, h.plan, namer=namer, log=lambda m: None, use_array=array).run()
+        r = Brain(h, h.plan, namer=namer, log=lambda m: None, use_array=array, planner=planner).run()
         stops = sum(1 for t in r.track if t["kind"] != "via") - 1
         dist = float(np.linalg.norm(np.asarray(r.end) - h.source))
         at = r.looked_from or r.end

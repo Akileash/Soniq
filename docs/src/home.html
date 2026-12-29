@@ -1,0 +1,33 @@
+<main class="try">
+<section class="house" aria-label="The home from above">
+  <div class="intro">
+    <h1>Try Soniq</h1>
+    <p>Pick a sound. Soniq drives to it and sends you a picture.</p>
+    <button class="what" id="what" type="button">What's real</button>
+  </div>
+  <div class="floor" id="floor">
+    <img src="src/home.jpg" alt="The simulated home from above: a living room, a kitchen, a laundry corner and a bedroom" width="1664" height="1024">
+    <svg id="overlay" viewBox="0 0 1040 640" aria-hidden="true">
+      <g id="source"><circle r="58"/><circle r="58"/><circle r="58"/></g>
+      <polyline id="trail"/>
+      <g id="rays"></g>
+    </svg>
+    <img class="rover" id="rover" src="src/rover.png" alt="">
+    <p class="cap" id="cap" aria-live="polite"></p>
+  </div>
+  <div class="sounds" id="sounds" role="group" aria-label="Pick a sound"></div>
+  <p class="line" id="line">Real runs from the Cyberwave simulation, played back. Hearing is simulated.</p>
+  <div class="truth" id="truth" role="region" aria-label="What's real">
+    <div class="inner">
+      <button class="gear" id="truthx" type="button" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+      <h2>What's real</h2>
+      <dl>
+        <div><dt>Saved from Cyberwave</dt><dd>The robot's path, every stop, the picture and the camera's words. I didn't edit them.</dd></div>
+        <div><dt>Played back</dt><dd>Nothing runs live here, so you don't need a key or an account. Driving is at real speed. I cut the wait for the camera's words, about 20 to 30 seconds, down to 4.</dd></div>
+        <div><dt>Simulated</dt><dd>What the 16 microphones hear. The sim only has one, so my code works out the rest.</dd></div>
+        <div><dt>Drawn after</dt><dd>The view from above, from the same scene and positions. The robot is drawn 2.5 times bigger so you can see it.</dd></div>
+      </dl>
+      <p class="code">Want to run it live? <a href="https://github.com/Akileash/Soniq">The code is on GitHub</a>.</p>
+    </div>
+  </div>
+</section>

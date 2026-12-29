@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<!-- Made by docs/build.py from the phone app in soniq-program. Change it there, then run the build again. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#FAFAFA">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Soniq">
+<meta name="description" content="Soniq hears a sound, goes to it, and tells you what it found.">
+<title>Try Soniq</title>
+<meta property="og:title" content="Try Soniq">
+<meta property="og:description" content="Pick a sound. Soniq finds it and sends you a picture. Real simulation runs, played back in your browser.">
+<link rel="icon" href="icons/favicon-64.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="src/demo.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-ear" viewBox="0 0 24 24"><path d="M6 8.5a6.5 6.5 0 1 1 13 0c0 6-6 6-6 10a3.5 3.5 0 1 1-7 0"/><path d="M15 8.5a2.5 2.5 0 0 0-5 0v1a2 2 0 1 1 0 4"/></symbol>
+  <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/></symbol>
+  <symbol id="i-drops" viewBox="0 0 24 24"><path d="M7 16.3c2.2 0 4-1.83 4-4.05 0-1.16-.57-2.26-1.71-3.19S7.29 6.75 7 5.3c-.29 1.45-1.14 2.84-2.29 3.76S3 11.1 3 12.25c0 2.22 1.8 4.05 4 4.05z"/><path d="M12.56 6.6A10.97 10.97 0 0 0 14 3.02c.5 2.5 2 4.9 4 6.5s3 3.5 3 5.5a6.98 6.98 0 0 1-11.91 4.97"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="M4 2C2.8 3.7 2 5.7 2 8"/><path d="M22 8c0-2.3-.8-4.3-2-6"/></symbol>
+  <symbol id="i-baby" viewBox="0 0 24 24"><path d="M9 12h.01"/><path d="M15 12h.01"/><path d="M10 16c.5.3 1.2.5 2 .5s1.5-.2 2-.5"/><path d="M19 6.3a9 9 0 0 1 1.8 3.9 2 2 0 0 1 0 3.6 9 9 0 0 1-17.6 0 2 2 0 0 1 0-3.6A9 9 0 0 1 12 3c2 0 3.5 1.1 3.5 2.5s-.9 2.5-2 2.5c-.8 0-1.5-.4-1.5-1"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.5a2 2 0 0 1-1 1.8l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.8v-.5a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></symbol>
+</svg>
+
+<main class="try">
+<section class="house" aria-label="The home from above">
+  <div class="intro">
+    <h1>Try Soniq</h1>
+    <p>Pick a sound. Soniq drives to it and sends you a picture.</p>
+    <button class="what" id="what" type="button">What's real</button>
+  </div>
+  <div class="floor" id="floor">
+    <img src="src/home.jpg" alt="The simulated home from above: a living room, a kitchen, a laundry corner and a bedroom" width="1664" height="1024">
+    <svg id="overlay" viewBox="0 0 1040 640" aria-hidden="true">
+      <g id="source"><circle r="58"/><circle r="58"/><circle r="58"/></g>
+      <polyline id="trail"/>
+      <g id="rays"></g>
+    </svg>
+    <img class="rover" id="rover" src="src/rover.png" alt="">
+    <p class="cap" id="cap" aria-live="polite"></p>
+  </div>
+  <div class="sounds" id="sounds" role="group" aria-label="Pick a sound"></div>
+  <p class="line" id="line">Real runs from the Cyberwave simulation, played back. Hearing is simulated.</p>
+  <div class="truth" id="truth" role="region" aria-label="What's real">
+    <div class="inner">
+      <button class="gear" id="truthx" type="button" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+      <h2>What's real</h2>
+      <dl>
+        <div><dt>Saved from Cyberwave</dt><dd>The robot's path, every stop, the picture and the camera's words. I didn't edit them.</dd></div>
+        <div><dt>Played back</dt><dd>Nothing runs live here, so you don't need a key or an account. Driving is at real speed. I cut the wait for the camera's words, about 20 to 30 seconds, down to 4.</dd></div>
+        <div><dt>Simulated</dt><dd>What the 16 microphones hear. The sim only has one, so my code works out the rest.</dd></div>
+        <div><dt>Drawn after</dt><dd>The view from above, from the same scene and positions. The robot is drawn 2.5 times bigger so you can see it.</dd></div>
+      </dl>
+      <p class="code">Want to run it live? <a href="https://github.com/Akileash/Soniq">The code is on GitHub</a>.</p>
+    </div>
+  </div>
+</section>
+<div class="phone" id="phone">
+<span class="island" aria-hidden="true"></span>
+<div class="app" id="app">
+  <header class="top">
+    <div class="brand">
+      <img class="logo" src="icons/icon-192.png" alt="" width="40" height="40">
+      <h1>Soniq</h1>
+    </div>
+    <button class="gear" id="hist" type="button" aria-label="Past reports" aria-haspopup="dialog" aria-expanded="false"><svg class="ic"><use href="#i-history"/></svg></button>
+    <button class="gear" id="gear" type="button" aria-label="Settings" aria-haspopup="dialog" aria-expanded="false"><svg class="ic"><use href="#i-gear"/></svg></button>
+  </header>
+
+  <section class="view" id="view" aria-label="Rover view">
+    <img id="frame" alt="Rover front camera" hidden>
+    <div class="rings" id="rings" aria-hidden="true"><b></b><b></b><b></b><i></i></div>
+    <div class="dir" id="dir" hidden aria-live="off">
+      <div class="line"></div>
+      <div class="mark" id="mark"><span class="num" id="marktx">Sound</span><b></b></div>
+      <div class="edge" id="edge"><span class="num" id="edgetx"></span></div>
+    </div>
+    <div class="over">
+      <div class="chip" id="chip"><i></i><span id="chiptx">Connecting</span></div>
+      <div class="status" aria-live="polite">
+        <h2 id="state">Connecting</h2>
+        <p id="reason">Looking for Soniq on this network.</p>
+      </div>
+      <div class="loud" id="loudbar" aria-hidden="true" hidden><b id="loud"></b></div>
+    </div>
+  </section>
+
+  <button class="now" id="now" type="button" hidden>
+    <span class="k" id="now-sub"></span>
+    <span class="v"><b id="now-name"></b><small id="now-room" hidden></small></span>
+    <svg class="ic" id="now-chev"><use href="#i-chev"/></svg>
+  </button>
+
+  <div class="bottom">
+    <button class="act stop wide" id="act" type="button" hidden><svg class="ic"><use href="#i-stop"/></svg>Stop</button>
+    <button class="act wide" id="seereport" type="button" hidden>See the alert</button>
+    <button class="link" id="more" type="button" aria-expanded="false" aria-controls="details">Details</button>
+    <p class="tag" id="tag" hidden>Simulated hearing</p>
+  </div>
+
+  <div class="details" id="details" hidden>
+  <section class="heard" aria-label="What Soniq heard">
+    <div class="metrics">
+      <div><small>Sound</small><b id="m-sound">–</b><em id="m-sound-sub">YAMNet</em></div>
+      <div><small>Louder</small><b class="num" id="m-gain">–</b><em id="m-gain-sub">from start</em></div>
+      <div><small>Moved</small><b class="num" id="m-moved">–</b><em id="m-moved-sub">0 moves</em></div>
+    </div>
+  </section>
+  <section class="ears" aria-label="How loud it is, and where from">
+    <svg class="radar" id="radar" viewBox="-50 -50 100 100" hidden aria-label="Direction the 16-mic array hears">
+      <circle r="44" class="r1"/><circle r="28" class="r2"/>
+      <path id="radarshape" d=""/>
+      <line id="radarline" x1="0" y1="0" x2="0" y2="-40"/>
+      <circle r="3.2" class="me"/>
+    </svg>
+    <div class="meter" id="meter" aria-label="Loudness above the room">
+      <span id="meterroom">Room</span>
+      <div class="bar"><b id="meterfill"></b></div>
+      <span class="num" id="meterval">Louder</span>
+    </div>
+  </section>
+  <section class="smap" id="smap" hidden aria-label="Sound map">
+    <div class="row"><span class="sec">Sound map</span><span class="note" id="smapn"></span></div>
+    <div class="mapbox" id="mapbox"></div>
+    <p class="note">Built only from what Soniq heard: each dot is a stop (darker is louder), each green line the way the 16-mic array heard it. The ring is where those lines cross. It doesn't see walls; driving around furniture uses the scene layout.</p>
+  </section>
+  <section class="think" id="think" hidden aria-label="How Soniq is deciding">
+    <div class="row"><span class="sec">How Soniq is deciding</span><span class="note" id="thinkn"></span></div>
+    <ol class="steps" id="steps"></ol>
+    <p class="note" id="thinknote"></p>
+  </section>
+  <section class="says" id="says">
+    <div class="row"><span class="sec">Camera says</span><span class="num when" id="saywhen"></span></div>
+    <blockquote id="saytx">No picture yet.</blockquote>
+    <p class="note" id="saynote"></p>
+  </section>
+  </div>
+</div>
+
+<div class="sheet menu" id="menu" role="dialog" aria-modal="true" aria-label="Settings" hidden>
+  <div class="card">
+    <div class="menutop">
+      <img class="logo" src="icons/icon-192.png" alt="" width="40" height="40">
+      <div><h3>Soniq</h3><span class="num when" id="when"></span></div>
+      <button class="gear" id="menux" type="button" aria-label="Close settings"><svg class="ic"><use href="#i-x"/></svg></button>
+    </div>
+
+    <section class="pick" id="pick">
+      <div class="sec">What's playing</div>
+      <div class="chips" id="chips" role="radiogroup" aria-label="Which sound is playing"></div>
+      <p class="note" id="picknote"></p>
+    </section>
+
+    <button class="resetbtn" id="reset" type="button"><svg class="ic"><use href="#i-reset"/></svg><span>Reset<small id="resetnote">Stops, clears the screen and drives back to the start</small></span></button>
+
+    <footer class="foot">
+      <div class="tools">
+        <button class="ghost" id="checkbtn" type="button">Check setup</button>
+        <button class="ghost" id="alerts" type="button" hidden>Turn on alerts</button>
+      </div>
+      <p id="alertnote" role="status" hidden></p>
+      <ul class="checks" id="checks" hidden></ul>
+      <p id="source"></p>
+      <p id="install" hidden></p>
+    </footer>
+  </div>
+</div>
+
+<div class="sheet menu" id="histsheet" role="dialog" aria-modal="true" aria-label="Past reports" hidden>
+  <div class="card">
+    <div class="menutop">
+      <div><h3>Past reports</h3><span class="when" id="runcount"></span></div>
+      <button class="gear" id="histx" type="button" aria-label="Close past reports"><svg class="ic"><use href="#i-x"/></svg></button>
+    </div>
+    <section class="runs"><div class="list" id="list"></div></section>
+  </div>
+</div>
+
+<div class="sheet" id="found" role="dialog" aria-modal="true" aria-labelledby="f-title" hidden>
+  <div class="flash" aria-hidden="true"></div>
+  <div class="card">
+    <div class="hero" id="f-hero">
+      <img id="f-img" alt="What the rover's camera saw when it stopped" hidden>
+      <div class="over">
+        <p class="level" id="f-level">Soniq found it</p>
+        <h3 id="f-title">Smoke alarm</h3>
+        <p class="where" id="f-where"></p>
+        <p class="do" id="f-do" hidden></p>
+      </div>
+    </div>
+    <p class="then" id="f-then" hidden></p>
+    <div class="saw" id="f-saw" hidden>
+      <small id="f-from"></small>
+      <p id="f-say"></p>
+    </div>
+    <p class="marks" id="f-marks"></p>
+    <div id="f-more" hidden>
+      <p class="full" id="f-full" hidden></p>
+      <p class="also" id="f-also"></p>
+      <div class="mapbox small" id="f-map" hidden></div>
+      <dl class="facts" id="f-facts"></dl>
+      <p class="note" id="f-note"></p>
+    </div>
+    <div class="last" id="f-acts">
+      <button class="act" id="f-ok" type="button">Got it</button>
+      <button class="act" id="f-send" type="button" hidden>Send to someone</button>
+      <button class="link" id="f-details" type="button" aria-expanded="false" aria-controls="f-more">Details</button>
+    </div>
+  </div>
+</div>
+</div>
+
+</main>
+<script src="data.js"></script>
+<script src="src/demo.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

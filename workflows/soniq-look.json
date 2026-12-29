@@ -1,0 +1,165 @@
+{
+  "name": "Soniq look",
+  "slug": "earbot/workflows/soniq-look",
+  "is_active": false,
+  "execution_target": "simulation",
+  "simulation_backend": "mujoco",
+  "run_on_edge": false,
+  "params": [
+    {
+      "name": "prompt",
+      "type": "string",
+      "default": "You are the low front camera on a small home robot that just stopped where a sound was loudest. In two short sentences, describe what is directly ahead and roughly how far away it is, and say plainly if anything looks wrong or unsafe (water, smoke, fire, a person or child in distress). If nothing looks wrong, say so.",
+      "required": false,
+      "description": "What to ask the camera model"
+    }
+  ],
+  "description": "Soniq look: the camera step of the Soniq container. Manual trigger -> grab the rover's front camera frame -> save it to Captures -> describe it with an open prompt (run param 'prompt', no hint about which sound) -> add the description to the picture. The container triggers this with your API key after it reaches the loudest spot. No motion. Keep INACTIVE between runs.",
+  "nodes": [
+    {
+      "id": "trigger_0",
+      "name": "Start the workflow manually from editor controls.",
+      "node_type": "trigger",
+      "trigger_type": "manual",
+      "parameters": {},
+      "input_mappings": {}
+    },
+    {
+      "id": "data_source_1",
+      "name": "Grab rover front camera frame",
+      "node_type": "data_source",
+      "trigger_type": null,
+      "parameters": {
+        "data_type": "twin_image"
+      },
+      "input_mappings": {
+        "data_type": {
+          "mode": "value",
+          "value": "twin_image",
+          "origin": "parameter"
+        },
+        "sensor_uuid": {
+          "mode": "value",
+          "value": "451a1d71-40ad-4af5-81c7-e12c364027ed"
+        }
+      }
+    },
+    {
+      "id": "call_model_2",
+      "name": "Describe what the camera sees (open prompt)",
+      "node_type": "call_model",
+      "trigger_type": null,
+      "parameters": {},
+      "input_mappings": {
+        "prompt": {
+          "mode": "expression",
+          "expression": "{params.prompt}"
+        },
+        "image_bytes": {
+          "mode": "reference",
+          "source_output": "image_bytes",
+          "source_node_uuid": "data_source_1"
+        }
+      },
+      "model": "openai/models/gpt-54-nano"
+    },
+    {
+      "id": "create_attachment_3",
+      "name": "Save the picture to Captures",
+      "node_type": "create_attachment",
+      "trigger_type": null,
+      "parameters": {},
+      "input_mappings": {
+        "name": {
+          "mode": "value",
+          "value": "soniq-arrival.jpg"
+        },
+        "result": {
+          "mode": "value",
+          "value": "Waiting for the camera model."
+        },
+        "metadata": {
+          "mode": "value",
+          "value": {
+            "label": "Real MuJoCo sim camera frame. Bearing from synthetic 16-mic audio.",
+            "soniq": "arrival",
+            "rover_twin_uuid": "451a1d71-40ad-4af5-81c7-e12c364027ed"
+          }
+        },
+        "twin_uuid": {
+          "mode": "value",
+          "value": "451a1d71-40ad-4af5-81c7-e12c364027ed"
+        },
+        "source_url": {
+          "mode": "reference",
+          "source_output": "image_bytes",
+          "source_node_uuid": "data_source_1"
+        },
+        "capture_type": {
+          "mode": "value",
+          "value": "soniq_arrival"
+        },
+        "environment_uuid": {
+          "mode": "value",
+          "value": "219b289b-e122-4832-86ba-f5811d1b0933"
+        }
+      }
+    },
+    {
+      "id": "update_attachment_4",
+      "name": "Add the description to the picture",
+      "node_type": "update_attachment",
+      "trigger_type": null,
+      "parameters": {},
+      "input_mappings": {
+        "prompt": {
+          "mode": "expression",
+          "expression": "{params.prompt}"
+        },
+        "result": {
+          "mode": "expression",
+          "expression": "{call_model_2.result}"
+        },
+        "status": {
+          "mode": "value",
+          "value": "completed"
+        },
+        "model_name": {
+          "mode": "value",
+          "value": "GPT-5.4 Nano"
+        },
+        "attachment_uuid": {
+          "mode": "reference",
+          "source_output": "attachment_uuid",
+          "source_node_uuid": "create_attachment_3"
+        }
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from": "data_source_1",
+      "from_port": "main",
+      "to": "create_attachment_3",
+      "to_port": "main"
+    },
+    {
+      "from": "create_attachment_3",
+      "from_port": "main",
+      "to": "call_model_2",
+      "to_port": "main"
+    },
+    {
+      "from": "call_model_2",
+      "from_port": "main",
+      "to": "update_attachment_4",
+      "to_port": "main"
+    },
+    {
+      "from": "trigger_0",
+      "from_port": "main",
+      "to": "data_source_1",
+      "to_port": "main"
+    }
+  ]
+}

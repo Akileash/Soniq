@@ -20,6 +20,7 @@ from typing import Optional
 import numpy as np
 
 from .. import aim
+from ..alert import WIDER, alert_for
 from ..audio import SAMPLE_RATE
 from ..scene import FloorPlan
 
@@ -40,7 +41,6 @@ NO_PICTURE = " If there is no picture with this message, answer only: NO PICTURE
 ZOOMED = (" The picture is a zoomed-in part of the camera's view, with what Soniq turned to near the middle, "
           "so what is near the middle matters most.")
 WIDEST = 115.0  # how wide a picture may get to fit a whole piece of furniture, in degrees
-WIDER = "In the wider view, not this close-up: "
 
 STOPS_SHORT_M = 0.11  # measured on the sim, Dec 23 2026: every drive ended 0.11 to 0.12 m before its goal
 
@@ -478,9 +478,10 @@ class CyberwaveRobot:
             self.log(f"Cyberwave alert not posted: {e}")
 
     def _post_alert(self, report) -> None:
+        todo = alert_for(report.to_dict(), self.plan)["todo"]
         self.rover.alerts.create(
             report.headline,
-            description=report.text(),
+            description="\n".join(filter(None, [f"What to do: {todo}" if todo else "", report.text()])),
             alert_type="soniq_report",
             severity="warning" if report.heard else "info",
             source_type="simulation",

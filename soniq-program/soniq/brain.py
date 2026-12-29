@@ -103,6 +103,7 @@ class Report:
     stopped_because: str = ""
     camera: Optional[str] = None
     seconds: float = 0.0
+    heard_at: Optional[float] = None  # when it first heard the sound (seconds since 1970), for "heard 2 min ago"
     audio_source: str = ""
     method: str = ""
     estimate: Optional[dict] = None  # where the heard directions cross (sound map)
@@ -110,7 +111,7 @@ class Report:
     looked_from: Optional[tuple[float, float]] = None  # where the picture was taken
     camera_aim: Optional[dict] = None  # how the camera was turned for it (degrees)
     kept_off_water: bool = False  # it stopped short because water was in the way
-    planner: str = "rules"  # who picked the stops: "rules" or "rl" (learned)
+    planner: str = "rules"  # who picked the stops: "rl" (learned) or "rules"
     planner_note: str = ""
 
     @property
@@ -154,7 +155,7 @@ class Brain:
     def __init__(self, robot: Robot, plan: FloorPlan, namer: Optional[SoundNamer] = None,
                  clip_s: float = 4.0, margin_db: float = 10.0, max_wait_clips: int = 30, log=print, phase=None,
                  use_array: Optional[bool] = None, planner: Optional[str] = None, focus: Optional[bool] = None):
-        self.planner = (planner or os.environ.get("SONIQ_PLANNER") or "rules").strip().lower()
+        self.planner = (planner or os.environ.get("SONIQ_PLANNER") or "rl").strip().lower()
         if self.planner not in ("rules", "rl"):
             raise ValueError(f"SONIQ_PLANNER is {self.planner!r}; use rules or rl")
         # "focused hearing": tell the new sound from the room's own hum. The learned planner needs it; the rules can use it too
@@ -355,6 +356,7 @@ class Brain:
             rep.seconds = round(time.time() - t0, 1)
             self.phase("quiet")
             return rep
+        rep.heard_at = round(time.time(), 1)
         rep.heard_first = self._names(first)
         self.plan.forget_heard_water()
         self._mind_water(rep.heard_first)

@@ -56,13 +56,44 @@ You need [Docker Desktop](https://www.docker.com/products/docker-desktop/). With
    - **On your phone:** join the same Wi-Fi and open `http://<your computer's address>:8080`. On Windows, `ipconfig` shows it as IPv4 Address. On a Mac it's in System Settings, Wi-Fi, Details. If Windows asks whether Docker may use the network, allow it on private networks.
    - **Full screen:** on iPhone, tap Share, then Add to Home Screen. On Android, use the browser menu's Add to Home screen.
 6. For the sim: open the scene in Cyberwave, switch the **Soniq close-up** and **Soniq look** workflows (the backups for describing the picture) to Active and start the simulation. The clock icon in the app opens past reports. The gear icon opens the settings; **Check setup** there says what's ready and how to fix what isn't (or run `docker compose run --rm soniq check`).
-7. Play a sound: tap one under **What's playing** in the settings, or turn a speaker on in Cyberwave. With the app open, Soniq goes by itself as soon as a sound plays. When it stops, a full-screen alert pops up with the sound's name, the camera picture and what the camera saw.
+7. Play a sound: tap one under **What's playing** in the settings, or turn a speaker on in Cyberwave. With the app open, Soniq goes by itself as soon as a sound plays. When it stops, a full-screen alert pops up: what it is, which room, the camera picture, what the camera saw, and one thing to do.
 8. For another take, open the settings and tap **Reset**: it clears the screen and drives the rover back to its start spot. Restarting the simulation works too.
 9. When you're done, stop the simulation, set **Soniq close-up** and **Soniq look** back to Inactive, and press Ctrl+C in the terminal.
 
 Each run saves `runs/<time>-<sound>.json`, a `.svg` top-down map, and the camera picture as `.jpg`. The alert also appears in Cyberwave.
 
-About alerts: the alert flashes the screen edge and, on Android, vibrates. iPhones don't let web pages vibrate. System notifications need a secure page, so they work on the computer at `localhost` (tap **Turn on alerts**), but not at a plain Wi-Fi address.
+**What the alert says.** It's written for someone who can't hear the sound. The picture comes first, with the plain words on it, then what to do and one whole sentence from the camera, word for word. When that sentence is about the wider view and not the picture shown, the alert says so. Everything else (YAMNet's score, decibels, moves, the sound map, all the camera's words) sits behind **Details**, on the main screen too.
+
+- **The room** comes from where Soniq stopped and where the directions it heard cross, looked up in the `rooms` boxes in `scenes/soniq_home.json`. If it didn't reach the sound, or those two disagree, the alert leaves the room out. The names are yours to change. In a home without `rooms`, there's no room name.
+- **How urgent it is** goes by the kind of sound. A smoke or fire alarm says Urgent and "Get out now." in red, right on the picture, and **Send to someone** becomes the big button. A possible gunshot or explosion is urgent too. Sounds that can mean danger (an unnamed alarm, breaking glass, a scream, hissing) say Check now in amber, and water says Check soon. A crying baby or a doorbell stays calm. Colour only ever repeats what a word says.
+- **When** counts from the moment Soniq first heard it. It doesn't keep listening after it stops, so the alert never says the sound is still going.
+- **Send to someone** opens your phone's own share sheet with the words and the picture, and you pick who gets it. Soniq sends nothing by itself, and never the app's link. It says when the alert came from a simulation. Phones only allow this on a secure page, so the button shows with the https link or on `localhost`, not at a plain Wi-Fi address.
+- **What to do** goes by the sound first, then by what the camera saw, and it comes first on the lock screen too. The lines are written by hand in `soniq/alert.py` for 20 kinds of sound. No model makes them up. If the camera's words mention fire or smoke, someone lying on the floor, water or broken glass, the alert adds a line that starts with "The camera may see". Those words come from a model and can be wrong, so the camera can only add a warning. It never makes a smoke alarm sound safer. A sound Soniq isn't sure about says so and gets no advice of its own, and any other sound (music, a vacuum) gets none. It doesn't say to text 911: in Canada, Text with 9-1-1 only works after you register with your carrier, and it starts with a call.
+
+Soniq isn't a certified alarm. Keep your smoke alarms, and a strobe or bed shaker if you use one.
+
+About alerts: the alert flashes the screen edge and, on Android, vibrates. iPhones don't let web pages vibrate. System notifications need a secure page, so they work on the computer at `localhost` (tap **Turn on alerts**), but not at a plain Wi-Fi address. For a phone, see the next part.
+
+### Alerts on your lock screen
+
+Soniq can send a real notification, with its own name and logo, when a run finds a sound. It's off unless you turn it on. An iPhone needs iOS 16.4 or later.
+
+1. Start Soniq with the alerts on:
+   ```bash
+   docker compose run --rm --service-ports -e SONIQ_PHONE_ALERTS=cloudflare soniq
+   ```
+   After a few seconds it prints a QR code and a link. The link is a free [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/): no account, but Cloudflare's terms apply.
+2. Scan the code with the phone's camera and open it in Safari (iPhone) or Chrome (Android).
+3. iPhone: tap Share, then Add to Home Screen, and open Soniq from the home screen. Alerts only work from there.
+4. In the app, tap the gear, scroll down, tap **Turn on alerts** and allow them. One arrives right away to show it works.
+5. Lock the phone and start a run. To try it without a Cyberwave key, add `serve --offline` to the end of the command in step 1.
+
+Keep the app open on the computer (http://localhost:8080) while the phone is locked: Soniq only goes by itself while the app is open somewhere.
+
+- **The link:** whoever has it can start runs and see the pictures, so keep it to yourself. It has a secret key in it, and without the key the address shows nothing about your home. It's new every time Soniq starts and stops working when Soniq stops, so after a restart delete the old Soniq from the home screen and add the new one.
+- **A lasting address:** set `SONIQ_PHONE_ALERTS=own` and put your own private https address in front of port 8080, for example with [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve). Port 8080 asks for no key, so don't make that address public.
+- **What leaves your computer:** the notification goes through the phone maker's push service (Apple's for an iPhone), encrypted so only your phone can read it. The keys and the list of phones stay in `runs/.phone` on your computer.
+- **If it can't be sent**, for example with no internet, the terminal says so and everything else works the same.
 
 Other commands:
 
@@ -74,18 +105,18 @@ docker compose run --rm soniq sounds                       # what YAMNet hears i
 docker compose run --rm --entrypoint pytest soniq          # the tests, no account needed
 ```
 
-### Try the learned planner
+### Who picks where to drive
 
-Soniq normally decides where to drive next with rules. There's also a planner trained with reinforcement learning. To try it, put `SONIQ_PLANNER=rl` in `.env` and start Soniq again. Everything else works the same, and the rules take over if it gets stuck. On harder random homes with simulated hearing it finds more sounds in fewer stops, but drives a bit further. The numbers and how it was trained are in [docs/rl.md](docs/rl.md).
+A planner trained with reinforcement learning decides where Soniq drives next, and rules written by hand take over if it gets stuck. On 300 random homes with simulated hearing it found 273 sounds and the rules alone found 158, but it drives a bit further. To use only the rules, put `SONIQ_PLANNER=rules` in `.env` and start Soniq again. The numbers and how it was trained are in [docs/rl.md](docs/rl.md).
 
 ## The test home
 
 The Cyberwave scene is a small apartment with four sounds. One plays at a time, and Soniq is never told which.
 
-| Sound | Where | YAMNet's top label |
+| Sound | Where | What Soniq names it |
 |---|---|---|
 | Slow leak | Under the kitchen sink | Drip |
-| Burst pipe | Laundry corner | Liquid, Drip, Water |
+| Burst pipe | Laundry corner | Drip |
 | Fire alarm | By the front door | Smoke detector, smoke alarm |
 | Crying baby | Bedroom crib, behind a wall with a doorway | Baby cry, infant cry |
 
@@ -93,7 +124,7 @@ The leak, pipe and baby are recorded, public-domain (CC0) sounds. The fire alarm
 
 ## Results so far
 
-Offline test home (synthetic acoustics), 8 runs per sound, Dec 24 2026. "Found" means it stopped within 0.8 m of the sound, or at the water's edge within 1.6 m of it, with no wall in between. "Aimed" means the camera then faced within 25° of the sound from under 1.8 m, with no wall in between. Raw numbers: `docs/offline-benchmark-direction.json` and `docs/offline-benchmark-loudness.json`, made by `scripts/benchmark.py`.
+Offline test home (synthetic acoustics), 8 runs per sound, Dec 24 2026, with the hand-written rules picking the stops. The learned planner's numbers are in [docs/rl.md](docs/rl.md). "Found" means it stopped within 0.8 m of the sound, or at the water's edge within 1.6 m of it, with no wall in between. "Aimed" means the camera then faced within 25° of the sound from under 1.8 m, with no wall in between. Raw numbers: `docs/offline-benchmark-direction.json` and `docs/offline-benchmark-loudness.json`, made by `scripts/benchmark.py`.
 
 | Sound | Direction + loudness: found | Aimed | Median trip | Loudness only: found | Aimed | Median trip |
 |---|---|---|---|---|---|---|
@@ -115,6 +146,8 @@ Hearing the direction cuts the stops to about a sixth or less, and the distance 
 ```
 soniq/            hearing, direction finding (array.py), search, naming, aiming the camera (aim.py), report; the offline home and the Cyberwave robot
 soniq/webapp/     the phone app (one page, installable to the home screen)
+soniq/alert.py    what the alert says first: plain name, room, colour, what to do
+soniq/push.py     lock screen alerts, and tunnel.py for their https link (both off unless you turn them on)
 scenes/           floor plan and test sounds for the Cyberwave scene
 sounds/           the four test sounds and their credits
 tests/            run without an account
