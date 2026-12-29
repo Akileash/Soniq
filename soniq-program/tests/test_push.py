@@ -86,7 +86,7 @@ def test_words_only_say_what_the_run_did():
     assert message_for(FOUND, "r", picture=True, practice=True)["body"] == "Practice run. It drove over and took a picture. Tap to see it."
 
     def body(picture=True, practice=False, **kw):
-        return message_for({**FOUND, "label": "Doorbell", **kw}, "r", picture=picture, practice=practice)["body"]
+        return message_for({**FOUND, "label": "Music", **kw}, "r", picture=picture, practice=practice)["body"]
     assert "picture" not in body(picture=False)
     assert body(metres=0.0).startswith("It listened from where it was")
     assert body(stopped_because="move limit reached").startswith("It drove toward it")

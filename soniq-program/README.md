@@ -65,10 +65,10 @@ Each run saves `runs/<time>-<sound>.json`, a `.svg` top-down map, and the camera
 **What the alert says.** It's written for someone who can't hear the sound. The picture comes first, with the plain words on it, then what to do and one whole sentence from the camera, word for word. When that sentence is about the wider view and not the picture shown, the alert says so. Everything else (YAMNet's score, decibels, moves, the sound map, all the camera's words) sits behind **Details**, on the main screen too.
 
 - **The room** comes from where Soniq stopped and where the directions it heard cross, looked up in the `rooms` boxes in `scenes/soniq_home.json`. If it didn't reach the sound, or those two disagree, the alert leaves the room out. The names are yours to change. In a home without `rooms`, there's no room name.
-- **How urgent it is** goes by the kind of sound. A smoke or fire alarm says Urgent and "Get out now." in red, right on the picture, and **Send to someone** becomes the big button. Water says Check soon in amber. Everything else, a crying baby included, stays calm. Colour only ever repeats what a word says.
+- **How urgent it is** goes by the kind of sound. A smoke or fire alarm says Urgent and "Get out now." in red, right on the picture, and **Send to someone** becomes the big button. A possible gunshot or explosion is urgent too. Sounds that can mean danger (an unnamed alarm, breaking glass, a scream, hissing) say Check now in amber, and water says Check soon. A crying baby or a doorbell stays calm. Colour only ever repeats what a word says.
 - **When** counts from the moment Soniq first heard it. It doesn't keep listening after it stops, so the alert never says the sound is still going.
 - **Send to someone** opens your phone's own share sheet with the words and the picture, and you pick who gets it. Soniq sends nothing by itself, and never the app's link. It says when the alert came from a simulation. Phones only allow this on a secure page, so the button shows with the https link or on `localhost`, not at a plain Wi-Fi address.
-- **What to do** is one line, only for those three kinds. A sound Soniq isn't sure about says so and gets no advice. It doesn't say to text 911: in Canada, Text with 9-1-1 only works after you register with your carrier, and it starts with a call.
+- **What to do** goes by the sound first, then by what the camera saw, and it comes first on the lock screen too. The lines are written by hand in `soniq/alert.py` for 20 kinds of sound. No model makes them up. If the camera's words mention fire or smoke, someone lying on the floor, water or broken glass, the alert adds a line that starts with "The camera may see". Those words come from a model and can be wrong, so the camera can only add a warning. It never makes a smoke alarm sound safer. A sound Soniq isn't sure about says so and gets no advice of its own, and any other sound (music, a vacuum) gets none. It doesn't say to text 911: in Canada, Text with 9-1-1 only works after you register with your carrier, and it starts with a call.
 
 Soniq isn't a certified alarm. Keep your smoke alarms, and a strobe or bed shaker if you use one.
 
@@ -105,18 +105,18 @@ docker compose run --rm soniq sounds                       # what YAMNet hears i
 docker compose run --rm --entrypoint pytest soniq          # the tests, no account needed
 ```
 
-### Try the learned planner
+### Who picks where to drive
 
-Soniq normally decides where to drive next with rules. There's also a planner trained with reinforcement learning. To try it, put `SONIQ_PLANNER=rl` in `.env` and start Soniq again. Everything else works the same, and the rules take over if it gets stuck. On harder random homes with simulated hearing it finds more sounds in fewer stops, but drives a bit further. The numbers and how it was trained are in [docs/rl.md](docs/rl.md).
+A planner trained with reinforcement learning decides where Soniq drives next, and rules written by hand take over if it gets stuck. On 300 random homes with simulated hearing it found 273 sounds and the rules alone found 158, but it drives a bit further. To use only the rules, put `SONIQ_PLANNER=rules` in `.env` and start Soniq again. The numbers and how it was trained are in [docs/rl.md](docs/rl.md).
 
 ## The test home
 
 The Cyberwave scene is a small apartment with four sounds. One plays at a time, and Soniq is never told which.
 
-| Sound | Where | YAMNet's top label |
+| Sound | Where | What Soniq names it |
 |---|---|---|
 | Slow leak | Under the kitchen sink | Drip |
-| Burst pipe | Laundry corner | Liquid, Drip, Water |
+| Burst pipe | Laundry corner | Drip |
 | Fire alarm | By the front door | Smoke detector, smoke alarm |
 | Crying baby | Bedroom crib, behind a wall with a doorway | Baby cry, infant cry |
 
@@ -124,7 +124,7 @@ The leak, pipe and baby are recorded, public-domain (CC0) sounds. The fire alarm
 
 ## Results so far
 
-Offline test home (synthetic acoustics), 8 runs per sound, Dec 24 2026. "Found" means it stopped within 0.8 m of the sound, or at the water's edge within 1.6 m of it, with no wall in between. "Aimed" means the camera then faced within 25° of the sound from under 1.8 m, with no wall in between. Raw numbers: `docs/offline-benchmark-direction.json` and `docs/offline-benchmark-loudness.json`, made by `scripts/benchmark.py`.
+Offline test home (synthetic acoustics), 8 runs per sound, Dec 24 2026, with the hand-written rules picking the stops. The learned planner's numbers are in [docs/rl.md](docs/rl.md). "Found" means it stopped within 0.8 m of the sound, or at the water's edge within 1.6 m of it, with no wall in between. "Aimed" means the camera then faced within 25° of the sound from under 1.8 m, with no wall in between. Raw numbers: `docs/offline-benchmark-direction.json` and `docs/offline-benchmark-loudness.json`, made by `scripts/benchmark.py`.
 
 | Sound | Direction + loudness: found | Aimed | Median trip | Loudness only: found | Aimed | Median trip |
 |---|---|---|---|---|---|---|

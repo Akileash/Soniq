@@ -26,7 +26,7 @@ def one(job):
             scene = json.load(f)
     case = make_case(seed, NAMES[seed % 4], scene=scene)
     h = TesterHome(case, seed=seed)
-    kw = {"rules": {}, "rules+focus": {"focus": True}, "rl": {"planner": "rl"}}[planner]
+    kw = {"rules": {"planner": "rules"}, "rules+focus": {"planner": "rules", "focus": True}, "rl": {"planner": "rl"}}[planner]
     t0 = time.time()
     row = dict(case["case"])
     try:

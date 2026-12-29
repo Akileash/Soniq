@@ -14,9 +14,11 @@ A smoke alarm goes off in another room. If you're deaf or hard of hearing, you m
 
 - **It isn't limited to a list of alarms.** Soniq follows any sound that stands out from the room, then names it with YAMNet, which knows 521 everyday sounds.
 - **It finds the sound by hearing alone.** It compares 120 pairs of simulated microphones to work out where the sound comes from. Nobody tells it what is playing or where.
-- **It learned to search.** A planner trained with reinforcement learning found the sound in 285 of 300 homes it had never seen. Hand-written rules found 207. It's an option you switch on.
+- **It learned to search.** A planner trained with reinforcement learning found the sound in 273 of 300 simulated homes it had never seen. Hand-written rules found 158.
 - **It keeps itself dry.** Soniq plans around the puddles on its floor plan and stops at the water's edge. When it recognizes the sound of water that isn't on the plan, it keeps its distance. A quiet drip is often recognized only up close.
+- **It tells you what to do.** The advice goes by the sound and by what the camera saw: get out for a smoke alarm, watch for broken glass, keep clear of water near plugs. The camera can only add a warning, never take one away.
 - **It shows you, not just tells you.** You get a close-up, a short description and a map of how it got there.
+- **It reaches your lock screen.** The alert can come as a phone notification, even while your phone is locked. It's an option you [switch on](soniq-program/README.md#alerts-on-your-lock-screen).
 
 In the Cyberwave simulation it reached all four test sounds in each of its last three full runs: a fire alarm, a leak, a burst pipe and a crying baby.
 
@@ -38,7 +40,7 @@ Open http://localhost:8080 and pick a sound in the settings. Without a Cyberwave
 - **Real Cyberwave simulation:** the physics, the driving and the camera.
 - **Real code:** the sound naming, the direction finding, the search and the phone app.
 - **Simulated:** how sound travels through the home, and the 16 microphone signals. Cyberwave's cloud simulation has one microphone, so Soniq works out what each of the 16 would hear from where the rover is.
-- **Offline:** the 300-home comparison and the puddle tests ran in simulated homes, outside Cyberwave. The comparison is from before the puddle rule. The puddles come from the floor plan: Soniq doesn't spot them with its camera.
+- **Offline:** the 300-home comparison and the puddle tests ran in simulated homes, outside Cyberwave. The comparison was run again on Dec 29 2026, with the puddle rule. The puddles come from the floor plan: Soniq doesn't spot them with its camera.
 
 Soniq is a student project tested in simulation. It doesn't replace a certified alarm for deaf or hard-of-hearing people.
 

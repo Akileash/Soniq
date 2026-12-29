@@ -21,12 +21,12 @@ def quiet(m):
     return None
 
 
-def test_rules_are_the_default(monkeypatch):
+def test_the_learned_planner_is_the_default(monkeypatch):
     monkeypatch.delenv("SONIQ_PLANNER", raising=False)
     home = OfflineHome(SCENE, "fire_alarm", seed=0)
-    assert Brain(home, home.plan, log=quiet).planner == "rules"
-    monkeypatch.setenv("SONIQ_PLANNER", "rl")
     assert Brain(home, home.plan, log=quiet).planner == "rl"
+    monkeypatch.setenv("SONIQ_PLANNER", "rules")
+    assert Brain(home, home.plan, log=quiet).planner == "rules"
     monkeypatch.setenv("SONIQ_PLANNER", "magic")
     with pytest.raises(ValueError):
         Brain(home, home.plan, log=quiet)

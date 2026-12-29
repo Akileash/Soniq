@@ -20,7 +20,7 @@ from typing import Optional
 import numpy as np
 
 from .. import aim
-from ..alert import WIDER
+from ..alert import WIDER, alert_for
 from ..audio import SAMPLE_RATE
 from ..scene import FloorPlan
 
@@ -478,9 +478,10 @@ class CyberwaveRobot:
             self.log(f"Cyberwave alert not posted: {e}")
 
     def _post_alert(self, report) -> None:
+        todo = alert_for(report.to_dict(), self.plan)["todo"]
         self.rover.alerts.create(
             report.headline,
-            description=report.text(),
+            description="\n".join(filter(None, [f"What to do: {todo}" if todo else "", report.text()])),
             alert_type="soniq_report",
             severity="warning" if report.heard else "info",
             source_type="simulation",

@@ -21,9 +21,9 @@
     stopped: ["Stopped", "Pick a sound in settings to go again."],
     error: ["Something went wrong", ""],
   };
-  const LEVEL = { smoke: "Urgent", water: "Check soon", baby: "Needs you" };
+  const LEVEL = { urgent: "Urgent", now: "Check now", soon: "Check soon", you: "Needs you", guess: "Best guess" }; // from soniq/alert.py
   const HOUR = 3600000; // an older alert is a record: nobody should act on it now
-  const KIND_ICON = { smoke: "i-bell", water: "i-drop", baby: "i-baby" };
+  const KIND_ICON = { smoke: "i-bell", alarm: "i-bell", siren: "i-bell", water: "i-drop", tap: "i-drop", baby: "i-baby", crying: "i-baby" };
   const SOUND_ICON = { slow_leak: "i-drop", burst_pipe: "i-drops", fire_alarm: "i-bell", crying_baby: "i-baby" };
 
   let s = null, online = false, seenRun = undefined, asked = null;
@@ -46,7 +46,7 @@
     return "i-ear";
   }
   // the server says what the alert says first (soniq/alert.py). Only the name if an older one didn't
-  const alertOf = (r) => (r && r.alert) || { title: (r && r.label || "A sound").split(",")[0], room: "", kind: "other", todo: "", sure: "yes" };
+  const alertOf = (r) => (r && r.alert) || { title: (r && r.label || "A sound").split(",")[0], room: "", kind: "other", todo: "", level: "", sure: "yes" };
   const iconOf = (a, label) => icon(KIND_ICON[a.kind] || iconFor(label || a.title));
   const scoreOf = (heard, label) => { const h = (heard || []).find((x) => x.name === label) || (heard || [])[0]; return h ? h.score.toFixed(2) : ""; };
   const whenOf = (h) => h.when_ms || Date.parse(h.when);
@@ -215,8 +215,8 @@
     const a = going ? { title: s.sounds_like, room: "", kind: "other" } : alertOf(last || done);
     el.dataset.kind = a.kind;
     el.disabled = !!going;
-    const level = !last && done && Date.now() - (rep.heard_at || s.ended_at) * 1000 < HOUR ? LEVEL[a.kind] : "";
-    el.dataset.level = level ? a.kind : "";
+    const level = !last && done && Date.now() - (rep.heard_at || s.ended_at) * 1000 < HOUR ? LEVEL[a.level] || "" : "";
+    el.dataset.level = level ? a.level : "";
     setText($("now-sub"), level ? level : going ? "Sounds like" : last ? "Last alert" : a.sure === "guess" ? "Best guess" : "Soniq heard");
     setText($("now-name"), a.title);
     const small = [a.room, last ? fmtDay(whenOf(last)) : ""].filter(Boolean).join(" · ");
@@ -462,8 +462,8 @@
     const label = rep.label || (rep.heard && rep.heard[0] && rep.heard[0].name) || "A sound";
     const at = rep.heard_at ? rep.heard_at * 1000 : when, recent = Date.now() - at < HOUR;
     sheet.dataset.kind = a.kind;
-    sheet.dataset.level = recent ? a.kind : "";
-    setText($("f-level"), !recent ? "Earlier alert" : LEVEL[a.kind] || "Soniq found it");
+    sheet.dataset.level = recent ? a.level || "" : "";
+    setText($("f-level"), !recent ? "Earlier alert" : LEVEL[a.level] || "Soniq found it");
     setText($("f-title"), a.title);
     showWhen = () => setText($("f-where"), (a.room ? a.room + " · " : "") + (rep.heard_at ? heardAgo(at) : recent ? fmtTime(at) : fmtDay(at)));
     showWhen();
@@ -480,10 +480,10 @@
 
     // what to do. For smoke it goes on the picture, where nobody misses it. An old alert has none
     const todo = recent ? a.todo : "", cut = todo.indexOf(". ") + 1 || todo.length;
-    const urgent = a.kind === "smoke" && recent;
-    $("f-do").hidden = !urgent;
-    setText($("f-do"), urgent ? todo.slice(0, cut) : "");
-    const then = a.sure === "no" ? "Soniq isn't sure what this sound is." : urgent ? todo.slice(cut).trim() : todo;
+    const smoke = a.kind === "smoke" && recent, urgent = a.level === "urgent" && recent;
+    $("f-do").hidden = !smoke;
+    setText($("f-do"), smoke ? todo.slice(0, cut) : "");
+    const then = a.sure === "no" ? ("Soniq isn't sure what this sound is. " + todo).trim() : smoke ? todo.slice(cut).trim() : todo;
     $("f-then").hidden = !then;
     setText($("f-then"), then);
 
@@ -521,7 +521,7 @@
     $("f-ok").focus({ preventScroll: true });
     if (fresh) {
       if (navigator.vibrate) navigator.vibrate([400, 150, 400, 150, 800]);
-      notify(a.title + (a.room ? ", " + a.room.toLowerCase() : ""), a.kind === "smoke" ? a.todo : rep.camera || a.todo || "Tap to see what it found.");
+      notify(a.title + (a.room ? ", " + a.room.toLowerCase() : ""), a.todo || rep.camera || "Tap to see what it found.");
     }
   }
   // how long ago Soniq first heard it. It doesn't know if the sound is still going, so it never says so

@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from soniq.alert import KINDS, WIDER, alert_for, one_sentence, plain_name
+from soniq.alert import KINDS, PLAIN, WIDER, alert_for, one_sentence, plain_name, seen_in, what_to_do
 from soniq.brain import Report
 from soniq.live import Hub
 from soniq.push import message_for
@@ -30,14 +30,14 @@ def report(name, score=0.6, end=(0.51, -2.29), cross=(0.79, -2.86), why=RIGHT_BY
 def test_the_four_sounds(name, end, cross, title, room, kind):
     a = alert_for(report(name, end=end, cross=cross), FloorPlan.load(SCENE))
     assert (a["title"], a["room"], a["kind"], a["sure"]) == (title, room, kind, "yes")
-    assert a["todo"] == KINDS[kind][1]
+    assert a["todo"] == KINDS[kind][2]
 
 
-def test_no_advice_when_unsure_or_for_other_sounds():
+def test_no_advice_from_an_unsure_or_everyday_sound():
     plan = FloorPlan.load(SCENE)
     unsure = alert_for(report("Smoke detector, smoke alarm", score=0.06), plan)
     assert unsure["title"] == "Unclear sound" and unsure["kind"] == "unsure" and unsure["sure"] == "no" and not unsure["todo"]
-    for name in ("Doorbell", "Dog", "Alarm", "Beep, bleep", "Rain", "Toilet flush", "Crying, sobbing"):
+    for name in ("Music", "Speech", "Rain", "Toilet flush", "Vacuum cleaner", "Vehicle", "Cough"):
         a = alert_for(report(name), plan)
         assert a["kind"] == "other" and not a["todo"], name
     assert alert_for(report("Drip", score=0.14), plan)["sure"] == "guess"
@@ -45,7 +45,7 @@ def test_no_advice_when_unsure_or_for_other_sounds():
 
 
 def test_advice_never_says_to_text_911():
-    assert not any(ch.isdigit() for _, todo in KINDS.values() for ch in todo)
+    assert not any(ch.isdigit() for _, _, todo in KINDS.values() for ch in todo)
 
 
 def test_no_room_when_it_isnt_clear():
@@ -91,7 +91,7 @@ def test_one_whole_sentence_from_the_camera(said, saw, wide):
 
 
 def test_plain_names():
-    assert plain_name("Whimper (dog)") == "Whimper" and plain_name("Doorbell") == "Doorbell"
+    assert plain_name("Rattle (instrument)") == "Rattle" and plain_name("Whimper (dog)") == "Dog whimpering" and plain_name("Doorbell") == "Doorbell"
     assert plain_name("Water tap, faucet") == "Water tap" and plain_name("Vehicle horn, car horn, honking") == "Vehicle horn"
 
 
@@ -104,10 +104,106 @@ def test_lock_screen_says_the_room():
     assert message_for(rep, "r", picture=True, practice=False)["title"] == "Soniq heard: Smoke alarm"
 
 
-def test_only_a_smoke_alarm_says_get_out_on_the_lock_screen():
-    for name in ("Drip", "Baby cry, infant cry", "Doorbell", "Alarm", "Siren"):
+def test_only_a_smoke_alarm_says_get_out_with_no_if():
+    for name in ("Drip", "Baby cry, infant cry", "Doorbell", "Alarm", "Siren", "Shatter", "Fire"):
         assert "Get out" not in message_for(report(name, metres=2.0), "r", picture=True, practice=False)["body"], name
     assert "Get out" not in message_for(report("Smoke detector, smoke alarm", score=0.06), "r", picture=True, practice=False)["body"]
+
+
+def test_every_sound_name_is_one_yamnet_really_uses():
+    import zipfile
+    model = os.path.join(ROOT, "models", "yamnet.tflite")
+    if not os.path.exists(model):
+        pytest.skip("YAMNet model not downloaded")
+    with zipfile.ZipFile(model) as z:
+        names = set(z.read(z.namelist()[0]).decode().splitlines())
+    used = [n for covers, _, _ in KINDS.values() for n in covers]
+    assert set(used) <= names and set(PLAIN) <= names and len(used) == len(set(used))
+
+
+@pytest.mark.parametrize("name,title,level,says", [
+    ("Shatter", "Breaking glass", "now", "Watch for broken glass."),
+    ("Screaming", "Screaming", "now", "Someone may need help."),
+    ("Siren", "Siren", "now", "If it's an alarm in your home, get out now."),
+    ("Buzzer", "Buzzer", "now", "If it's a smoke or carbon monoxide alarm, get out now."),
+    ("Hiss", "Hissing", "now", "If you smell gas, leave right away."),
+    ("Gunshot, gunfire", "Possible gunshot", "urgent", "This could be dangerous. Keep away from it"),
+    ("Thump, thud", "Thud", "soon", "Something or someone may have fallen."),
+    ("Doorbell", "Doorbell", "you", "Someone may be at your door."),
+])
+def test_other_dangers_say_what_to_do(name, title, level, says):
+    rep = report(name, metres=2.0)
+    a = alert_for(rep)
+    assert (a["title"], a["level"], a["sure"]) == (title, level, "yes") and a["todo"].startswith(says)
+    m = message_for(rep, "r", picture=True, practice=False)
+    assert m["body"].startswith(says) and m["body"].endswith("Tap to see the picture.")
+    assert message_for(rep, "r", picture=False, practice=True)["body"].startswith("Practice run. " + says)
+
+
+def test_a_best_guess_is_not_called_urgent():
+    rep = report("Gunshot, gunfire", score=0.14, metres=2.0)
+    a = alert_for(rep)
+    assert (a["sure"], a["level"]) == ("guess", "guess")
+    assert message_for(rep, "r", picture=True, practice=False)["body"].startswith("Best guess. ")
+    smoke = report("Smoke detector, smoke alarm", score=0.14)
+    assert alert_for(smoke)["level"] == "urgent"  # a smoke alarm stays urgent
+    assert message_for(smoke, "r", picture=True, practice=False)["body"] == "Get out now. Tap to see the picture."
+
+
+@pytest.mark.parametrize("said,seen", [
+    # the real answers from the Dec 24 2026 runs
+    ("I can see a small round device on the floor. Near the middle there\u2019s a dark open doorway with white walls around it; I don\u2019t see any smoke, fire, water, or a person.", set()),
+    ("Near the middle of the picture, there is a small blue puddle with a thin pipe above it. I don\u2019t see any fire, smoke, or a person.", {"water"}),
+    ("There are no visible people, smoke, fire, or water in the image.", set()),
+    (WIDER + "I can see a small blue circular puddle or bowl shape on the floor near the left-middle of the picture. I don\u2019t clearly see any person, smoke, or fire.", {"water"}),
+    ("A red smoke alarm is on the wall.", set()), ("A smoke or carbon monoxide detector hangs there.", set()),
+    ("There is smoke near the smoke detector.", {"fire"}), ("Flames are coming from the stove.", {"fire"}),
+    ("Smoke is not visible.", set()), ("A fire extinguisher and a fireplace.", set()), ("A fire-red box.", set()),
+    ("No smoke, just a puddle on the floor.", {"water"}), ("There's water on the floor and no smoke.", {"water"}),
+    ("There is no fire, but there is broken glass.", {"glass"}), ("A water bottle on a table.", set()),
+    ("A person is lying on the floor.", {"person"}), ("A child lying in a crib.", set()), ("A person standing by the door.", set()),
+    ("", set()), (None, set()),
+])
+def test_what_the_camera_really_saw(said, seen):
+    assert seen_in(said) == seen
+
+
+ALL_SEEN = [set(), {"fire"}, {"person"}, {"water"}, {"glass"}, {"fire", "person", "water", "glass"}]
+RANK = ["", "you", "soon", "now", "urgent"]
+
+
+@pytest.mark.parametrize("kind", list(KINDS) + ["other", "unsure"])
+def test_the_camera_can_only_add(kind):
+    """Whatever the picture shows, the sound's own warning stays and it never gets less urgent."""
+    _, level, todo = KINDS.get(kind, ((), "", ""))
+    for seen in ALL_SEEN:
+        said, now = what_to_do(kind, seen)
+        assert RANK.index(now) >= RANK.index(level)
+        if level in ("urgent", "now") and not ("person" in seen and kind in ("help", "breath")):
+            assert todo in said, (kind, seen)
+        if kind == "smoke":
+            assert (said, now) == (todo, level)
+        elif "fire" in seen:
+            assert now == "urgent" and said.startswith("The camera may see fire or smoke.") and "get out now" in said
+
+
+def test_a_calm_picture_never_softens_a_smoke_alarm():
+    said = "I can see a white wall. There is no smoke and no fire."
+    a, blind = (alert_for(report("Smoke detector, smoke alarm", camera=c)) for c in (said, None))
+    assert (a["todo"], a["level"]) == (blind["todo"], blind["level"]) == ("Get out now. Get help once you're outside.", "urgent")
+
+
+def test_the_camera_changes_the_advice():
+    leak = report("Drip", metres=3.0, camera="A blue puddle is on the floor.")
+    assert alert_for(leak)["todo"] == "Check for a leak. Turn the water off if it's safe to. The camera may see water, so keep clear of it near plugs or cords."
+    bell = report("Doorbell", metres=3.0, camera="There are flames on the stove.")
+    assert alert_for(bell)["level"] == "urgent"
+    assert message_for(bell, "r", picture=True, practice=False)["body"] == \
+        "The camera may see fire or smoke. If there's a fire, get out now. Get help once you're outside. Tap to see the picture."
+    unclear = report("Chewing, mastication", score=0.05, metres=3.0, camera="A person is lying on the floor.")
+    a = alert_for(unclear)
+    assert a["sure"] == "no" and a["level"] == "now" and a["todo"].startswith("The camera may see someone on the floor.")
+    assert message_for(unclear, "r", picture=True, practice=False)["body"].startswith("It isn't sure what. The camera may see")
 
 
 def hub(tmp_path):

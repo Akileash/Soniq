@@ -35,6 +35,7 @@ SERVICES = ("push.apple.com", "fcm.googleapis.com", "push.services.mozilla.com",
 ORIGIN = re.compile(r"^https://[a-z0-9.-]+(:\d+)?$")
 TEMPORARY = ".trycloudflare.com"  # these addresses change every time Soniq starts
 MAX_PHONES = 10
+ROOM_FOR = 130  # letters of advice a lock screen shows in full
 KEEP_S = 3600  # a phone that's off gets the alert if it comes back within an hour
 
 
@@ -69,8 +70,18 @@ def encrypt(text: bytes, p256dh: str, auth: str, *, salt: Optional[bytes] = None
     return salt + struct.pack("!IB", 4096, len(me)) + me + AESGCM(key).encrypt(nonce, text + b"\x02", None)
 
 
+def _short(todo: str) -> str:
+    """The advice in whole sentences, as many as fit. The first is always there."""
+    out = ""
+    for part in re.findall(r"[^.]+\.", todo):
+        if out and len(out) + len(part) > ROOM_FOR:
+            break
+        out += part
+    return out.strip()
+
+
 def message_for(rep: dict, run_id: str, *, picture: bool, practice: bool) -> dict:
-    """What the lock screen says. Only what this run did."""
+    """What the lock screen says: what to do comes first, then a way to the picture. Without advice, what this run did."""
     a = rep.get("alert") or alert_for(rep)
     unsure = a["sure"] == "no"
     if a["room"]:
@@ -87,10 +98,14 @@ def message_for(rep: dict, run_id: str, *, picture: bool, practice: bool) -> dic
     else:
         did = "It drove toward it"
     body = did + (" and took a picture. Tap to see it." if picture else ". Tap to see what it found.")
-    if a["kind"] == "smoke" and not practice:  # the first thing to know, before how Soniq got there
-        body = a["todo"].split(". ")[0] + (". Tap to see the picture." if picture else ". Tap to see what it found.")
+    smoke = a["kind"] == "smoke"
+    if a["todo"] and not (smoke and practice):  # a practice fire alarm doesn't tell you to get out
+        todo = a["todo"].split(". ")[0] + "." if smoke else _short(a["todo"])
+        body = todo + (" Tap to see the picture." if picture else " Tap to see what it found.")
     if unsure:
         body = "It isn't sure what. " + body
+    elif a["sure"] == "guess" and not smoke:
+        body = "Best guess. " + body
     if practice:
         body = "Practice run. " + body
     return {"title": title, "body": body, "path": f"/?run={run_id}"}
